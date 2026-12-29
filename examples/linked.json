@@ -1,0 +1,57 @@
+{
+  "name": "linked",
+  "sequences": [
+    {
+      "protein": {
+        "id": "A",
+        "sequence": "GASGGASGGASG",
+        "pairedMsaPath": "pair-A.a3m"
+      }
+    },
+    {
+      "protein": {
+        "id": "B",
+        "sequence": "SGSTSGSTSGST",
+        "pairedMsaPath": "pair-B.a3m"
+      }
+    },
+    {
+      "rna": {
+        "id": "C",
+        "sequence": "ACGUACGU",
+        "unpairedMsaPath": "rna.a3m"
+      }
+    },
+    {
+      "ligand": {
+        "id": [
+          "D",
+          "E"
+        ],
+        "ccdCodes": [
+          "NAG"
+        ]
+      }
+    },
+    {
+      "ligand": {
+        "id": "F",
+        "ligand": "FILE_ethanol.mol"
+      }
+    }
+  ],
+  "bondedAtomPairs": [
+    [
+      [
+        "D",
+        1,
+        "O4"
+      ],
+      [
+        "E",
+        1,
+        "C1"
+      ]
+    ]
+  ]
+}

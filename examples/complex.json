@@ -1,0 +1,51 @@
+{
+  "name": "complex",
+  "sequences": [
+    {
+      "proteinChain": {
+        "sequence": "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG",
+        "id": [
+          "A"
+        ],
+        "count": 1,
+        "unpairedMsaPath": "query.a3m"
+      }
+    },
+    {
+      "dnaSequence": {
+        "sequence": "ACGTACGT",
+        "count": 1,
+        "id": [
+          "B"
+        ]
+      }
+    },
+    {
+      "rnaSequence": {
+        "sequence": "ACGUACGU",
+        "id": [
+          "C"
+        ],
+        "count": 1
+      }
+    },
+    {
+      "ligand": {
+        "ligand": "CCD_ATP",
+        "count": 1,
+        "id": [
+          "D"
+        ]
+      }
+    },
+    {
+      "ion": {
+        "ion": "MG",
+        "count": 1,
+        "id": [
+          "E"
+        ]
+      }
+    }
+  ]
+}

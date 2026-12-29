@@ -1,0 +1,101 @@
+{
+  "project": "fast-fold-npu",
+  "version": "0.2.1",
+  "platform": "linux/arm64",
+  "host_python": ">=3.11",
+  "runtime": "Apptainer",
+  "tested": {
+    "os": "openEuler 24.03 LTS-SP1",
+    "chip": "Ascend910_9382",
+    "cann": "9.0.1",
+    "torch": "2.7.1",
+    "torch_npu": "2.7.1.post4",
+    "apptainer": "1.6.1"
+  },
+  "cli": {
+    "check": "tools/ffn.py check",
+    "run": "tools/ffn.py run",
+    "fixed_sampling": "tools/run5x5.py",
+    "install": "tools/checkpoints.py",
+    "required_env": [
+      "FFN_IMAGE",
+      "FFN_WEIGHTS"
+    ],
+    "outputs": [
+      "result.json",
+      "launch.json",
+      "fold_ranking_scores.csv"
+    ],
+    "selected_path": "result.json#/selected/cif"
+  },
+  "count_first_pass": true,
+  "models": {
+    "opendde_v2": {
+      "checkpoint": "opendde_v2.pt",
+      "min_cycle": 10,
+      "max_cycle": 10,
+      "steps": 200
+    },
+    "protenix2": {
+      "checkpoint": "protenix-v2.pt",
+      "min_cycle": 10,
+      "max_cycle": 10,
+      "steps": 200
+    },
+    "mol1": {
+      "checkpoint": "mol-1-base.pt",
+      "min_cycle": 20,
+      "max_cycle": 20,
+      "steps": 144
+    }
+  },
+  "source_license": "MIT",
+  "third_party": "THIRD_PARTY.md",
+  "image": {
+    "file": "fast-fold-npu-0.2.1-aarch64-lean-zstd.sif",
+    "sha256": "8eb72b3a514ecb61f0facfa0047cd6f48cf792332f6df0e02bcd5b94fd6852a5",
+    "bytes": 440254464,
+    "includes_checkpoints": false,
+    "published": false,
+    "npu_validated": true,
+    "registry": "ghcr.io"
+  },
+  "native": {
+    "abi": 1,
+    "library": "libffpair.so",
+    "sha256": "4de30ca74a3693e56b74aa7bcd58c1faa3cebe36be1b04914374bcab9ce8b405",
+    "entries": 10,
+    "kernel_prefix": "ff_",
+    "submodule": "third_party/fast-fold-ascend-ops",
+    "revision": "aaff232c0ed96a19d3a7d4383e0365c851baecf6"
+  },
+  "benchmark": {
+    "seed": 101,
+    "samples": 5,
+    "steps": 200,
+    "passes": {
+      "opendde_v2": 10,
+      "protenix2": 10,
+      "mol1": 20
+    },
+    "time_column": "e2e_s",
+    "time_boundary": "container process launch through exit",
+    "cases": {
+      "9HO4": 236,
+      "10ND": 327,
+      "10FJ": 404,
+      "9P4F": 483,
+      "9YRQ": 600,
+      "9Z63": 748,
+      "9LSZ": 825,
+      "11YB": 911
+    },
+    "raw_npu_image_sha256": "e31b35fd08fb9eb201ee2dc70ddb15577590d0f353796d857e17feb3862eaa26",
+    "measured_cuda_image_sha256": "59eb662173abe784d8a483e993406a2888902e1ab9e7bea992e9cbaddc3e9144",
+    "cuda_engine": "original",
+    "cuda_executable_sha256": "e68af37da2007cf6b9b6de9a765ae2d947d3e96b3cec50555b2d11a436b71bd9",
+    "runs": "benchmark/data/runs.csv",
+    "scores": "benchmark/data/scores.csv",
+    "measured_npu_image_sha256": "9ebe0da1334e22d2909793a8e7258af5030c4f7a26ada023403f58d05cdaaf29"
+  }
+}

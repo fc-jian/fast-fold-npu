@@ -1,0 +1,14 @@
+{
+  "name": "protein",
+  "sequences": [
+    {
+      "proteinChain": {
+        "sequence": "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG",
+        "id": [
+          "A"
+        ],
+        "count": 1
+      }
+    }
+  ]
+}

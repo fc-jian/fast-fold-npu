@@ -1,0 +1,15 @@
+{
+  "name": "template",
+  "sequences": [
+    {
+      "proteinChain": {
+        "sequence": "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQAKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG",
+        "id": [
+          "A"
+        ],
+        "count": 1,
+        "templatesPath": "template.a3m"
+      }
+    }
+  ]
+}

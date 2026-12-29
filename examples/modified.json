@@ -1,0 +1,29 @@
+{
+  "name": "modified",
+  "sequences": [
+    {
+      "proteinChain": {
+        "sequence": "MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG",
+        "id": [
+          "A"
+        ],
+        "count": 1,
+        "modifications": [
+          {
+            "ptmType": "CCD_SEP",
+            "ptmPosition": 20
+          }
+        ]
+      }
+    },
+    {
+      "ligand": {
+        "ligand": "CCO",
+        "id": [
+          "B"
+        ],
+        "count": 1
+      }
+    }
+  ]
+}

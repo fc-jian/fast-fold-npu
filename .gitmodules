@@ -1,0 +1,3 @@
+[submodule "fast-fold-ascend-ops"]
+	path = third_party/fast-fold-ascend-ops
+	url = ../fast-fold-ascend-ops
