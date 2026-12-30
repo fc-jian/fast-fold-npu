@@ -1,4 +1,4 @@
-"""Render the fixed-work timing curves and paired Top-1 and Oracle scatter plots."""
+"""Render the fixed-work timing curves, paired scatter plots and switch comparisons."""
 
 import os
 
@@ -12,13 +12,14 @@ mpl.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-from analyze import CASES, PASSES, ROUTES, panel as load_panel
+import ablation
+from analyze import CASES, PASSES, ROUTES, panel as load_panel, read
 from matplotlib.ticker import MaxNLocator
 
 HERE = Path(__file__).resolve().parent
 INK, MUTED, GRID = "#15283B", "#43566A", "#D9E1EA"
 TEAL, BLUE, ORANGE = "#007763", "#3158AF", "#BC4817"
-MODELS = {"opendde_v2": "OpenDDE v2", "protenix2": "Protenix v2"}
+MODELS = {"opendde_v2": "OpenDDE v2", "protenix2": "Protenix v2", "mol1": "Mol-1"}
 RUNS = {
     "npu_framework": ("Raw on 910c", ORANGE, "s", (0, (4, 2))),
     "a100_cfc": ("colabfold-cuda on A100", BLUE, "^", (0, (1.4, 1.5))),
@@ -95,11 +96,11 @@ def times_plot(out, data):
         "Seed 101   ·   1 × 5 samples     •     Eight shared inputs     •     Includes process startup, model loading and output",
         left=0.069,
     )
-    names = {**MODELS, "mol1": "Mol-1"}
+    names = MODELS
     for j, (model, ax) in enumerate(zip(names, axes, strict=True)):
         ax.set_title(("a    ", "b    ", "c    ")[j] + names[model], pad=27)
         ax.grid(axis="y")
-        passes = 20 if model == "mol1" else 10
+        passes = PASSES[model]
         settings = f"{passes} passes · 200 steps · 1 × 5 samples"
         ax.text(
             0,
@@ -164,7 +165,7 @@ def times_plot(out, data):
     fig.text(
         0.069,
         0.042,
-        "One process per point. Speedup uses total times. A100 and Raw are fixed controls. Optimized runs use slim 0.2.1. Time axes are linear.",
+        "One process per point. Speedup uses total times. A100 and Raw are fixed controls. Optimized runs use the 0.5.0 slim image. Time axes are linear.",
         fontsize=8.35,
         color=MUTED,
     )
@@ -185,7 +186,7 @@ def accuracy_plot(out, paired):
     for ax, metric, label in zip(
         axes,
         ("top1", "oracle"),
-        ("a    Top-1 by confidence", "b    Oracle by reference DockQ"),
+        ("a    Top-1 by ranking score", "b    Oracle by reference DockQ"),
     ):
         panel(ax, label)
         ax.grid(axis="both")
@@ -208,7 +209,7 @@ def accuracy_plot(out, paired):
                 x,
                 y,
                 marker=marker,
-                label={**MODELS, "mol1": "Mol-1"}[model] + f" (n = {len(rows)})",
+                label=MODELS[model] + f" (n = {len(rows)})",
                 s={"o": 48, "D": 36, "s": 64}[marker],
                 facecolors="none" if marker == "s" else color,
                 alpha=0.95 if marker == "s" else 0.8,
@@ -271,7 +272,7 @@ def accuracy_plot(out, paired):
             if y < 0.16:
                 dy = 20
             ax.annotate(
-                {**MODELS, "mol1": "Mol-1"}[worst["model"]] + " · " + worst["pdb"],
+                MODELS[worst["model"]] + " · " + worst["pdb"],
                 (x, y),
                 xytext=(dx, dy),
                 textcoords="offset points",
@@ -310,6 +311,157 @@ def accuracy_plot(out, paired):
     finish(fig, out, "accuracy")
 
 
+def switch_plot(out, specs, checked):
+    """Show the sign of every paired effect against the three reference timings."""
+
+    results = {
+        (r["disabled"], r["model"]): r for r in ablation.summarize(specs, checked)
+    }
+    groups = {
+        "startup": "Time to readiness",
+        "trunk": "Trunk",
+        "diffusion": "Diffusion",
+        "process": "Complete process",
+    }
+    # One unit is one row, or one of the eight token columns.
+    width, step = 44.6, 12.1
+    height = len(specs) + 15.75
+    fig = plt.figure(figsize=(12.2, height * 0.224))
+    ax = fig.add_axes((0.023, 0.014, 0.961, 0.973))
+    ax.axis("off")
+    ax.set_xlim(-0.1, width)
+    ax.set_ylim(height, 0)
+
+    def label(x, y, text, size=9.2, color=INK, bold=False, ha="left"):
+        ax.text(
+            x,
+            y,
+            text,
+            va="center",
+            ha=ha,
+            fontsize=size,
+            color=color,
+            fontweight="bold" if bold else "normal",
+        )
+
+    def block(y, h, color):
+        ax.add_patch(
+            mpl.patches.Rectangle(
+                (-0.08, y - h / 2), width, h, fc=color, ec="none", zorder=-1
+            )
+        )
+
+    def origin(j):
+        return 9.25 + step * j
+
+    colors = (TEAL, "#B1BDCB", ORANGE)
+    signs = ("o", "_", "s")
+    warn = "#A10849"
+    markers = {i: ([], []) for i in range(3)}
+    flagged = []
+    subtitle = (
+        f"{len(specs)} switches   ·   {len(checked):,} paired comparisons   ·   "
+        "Seed 101   ·   1 × 5 samples   ·   200 diffusion steps   ·   One 910c per run"
+    )
+    label(
+        0, 0.9, "Which optimizations save time at each input length?", 15.3, bold=True
+    )
+    label(0, 2.32, subtitle, 9.7, MUTED)
+    for i, (x, name) in enumerate(
+        (
+            (0.17, "All-on faster in 3/3"),
+            (9.2, "Inside repeat range"),
+            (18.6, "All-on slower in 3/3"),
+        )
+    ):
+        markers[i][0].append(x)
+        markers[i][1].append(3.84)
+        label(x + 0.59, 3.84, name, 9)
+    flagged.append((28.6, 3.84))
+    label(29.25, 3.84, "Top-1 or Oracle DockQ loss > 0.05", 9)
+    label(0, 5.48, "Disabled switch", 10.6, bold=True)
+    label(0, 6.59, "Unpadded tokens", 8.7, MUTED)
+    for j, (model, title_text) in enumerate(MODELS.items()):
+        x = origin(j)
+        label(x - 0.38, 5.48, title_text, 10.6, bold=True)
+        label(x + 5.23, 5.48, f"{PASSES[model]} passes", 8.3, MUTED)
+        for i, length in enumerate(CASES.values()):
+            label(x + i, 6.59, str(length), 7.4, MUTED, ha="center")
+        label(x + 10.42, 6.59, "s saved", 8.1, MUTED, True, ha="right")
+    y = 7.89
+    for stage, name in groups.items():
+        block(y, 1.13, "#DFE9F2")
+        label(0.18, y, name, 9.7, bold=True)
+        y += 1.09
+
+        def size(switch):
+            return max(
+                r["saved_" + r["stage"]] for (s, _), r in results.items() if s == switch
+            )
+
+        names = [n for n, spec in specs.items() if spec["stage"] == stage]
+        for k, switch in enumerate(sorted(names, key=size, reverse=True)):
+            if k % 2:
+                block(y, 1, "#F2F6F9")
+            label(0.18, y, switch, 9.1)
+            for j, model in enumerate(MODELS):
+                x = origin(j)
+                row = results.get((switch, model))
+                if row is None:
+                    label(x + 3.5, y, "—", 9, "#9CAEC0", ha="center")
+                    continue
+                saved = row["saved_" + row["stage"]]
+                label(
+                    x + 10.42,
+                    y,
+                    f"{saved:+.2f}" if abs(saved) >= 0.005 else "0.00",
+                    9,
+                    INK if abs(saved) >= 0.1 else MUTED,
+                    abs(saved) >= 1,
+                    ha="right",
+                )
+                for i, pdb in enumerate(CASES):
+                    r = checked[switch, model, pdb]
+                    state = 0 if r["stage_faster"] else 2 if r["stage_slower"] else 1
+                    markers[state][0].append(x + i)
+                    markers[state][1].append(y)
+                    if min(r["top1"], r["oracle"]) < -0.05:
+                        flagged.append((x + i, y))
+            y += 1
+        y += 0.31
+    for i, (xs, ys) in markers.items():
+        ax.scatter(
+            xs,
+            ys,
+            s=(25, 32, 21)[i],
+            c=colors[i],
+            marker=signs[i],
+            linewidths=1.2 if i == 1 else 0,
+        )
+    if flagged:
+        xs, ys = zip(*flagged)
+        ax.scatter(
+            xs, ys, s=68, marker="o", facecolors="none", edgecolors=warn, linewidths=1.2
+        )
+    for j in (1, 2):
+        ax.plot([origin(j) - 1.08] * 2, [5.13, y - 0.78], color=GRID, lw=0.65, zorder=0)
+    label(
+        0,
+        y + 0.22,
+        "Compare three all-on measurements with one run disabling the named switch. Each marker uses the timing for its section.",
+        8.55,
+        MUTED,
+    )
+    label(
+        0,
+        y + 1.20,
+        "Seconds saved = disabled minus first all-on time, averaged over eight inputs. Savings overlap. A single centered dash marks inapplicable switches.",
+        8.55,
+        MUTED,
+    )
+    finish(fig, out, "switches")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=HERE / "figures")
@@ -319,6 +471,10 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     times_plot(args.out, data)
     accuracy_plot(args.out, pairs)
+
+    specs = ablation.switches()
+    checked = ablation.verify(records, pairs, specs, read("ablations"))
+    switch_plot(args.out, specs, checked)
 
 
 if __name__ == "__main__":

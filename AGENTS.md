@@ -20,6 +20,8 @@ These use only the Python standard library. The host CLI needs Python 3.11 or la
 3. Use a new output path. Run `python3 -B tools/ffn.py run --model opendde_v2 --input examples/complex.json --out "$RUN/first"`. Never overwrite or reuse results. Inspect the exit code before opening `launch.json`.
 4. Read `result.json` and resolve `selected.cif` relative to that result directory. Check `engine`, `isolated`, `route.phases`, `input_atoms`, `input_msa_rows`, `msa` and any template masks. Keep the original JSON, file-backed ligands, alignments and structures private.
 
+Use [the image tests](docs/inputs.md#image-checks) after changing the input adapters or SIF. The short test checks one candidate at four steps. Use `--full` for the fixed 1 × 5 budget.
+
 ## Benchmarks
 
-Run `python3 -B benchmark/analyze.py` to verify the 72 timings and 240 scores. Follow the [fixed protocol](benchmark/README.md) for any new runs. Specify both cycle bounds, count the first pass and explicitly set 200 diffusion steps for all models. The default Mol-1 run uses 144 steps. Keep device traces and raw result files outside Git.
+Run `python3 -B benchmark/analyze.py` to verify the 72 timings and 360 scores. Run `python3 -B benchmark/repeatability.py` to validate the 48 additional timing runs. Run `python3 -B benchmark/ablation.py` for all 125 model and switch combinations. Add `--cases` for 1,000 individual comparisons. Each uses a single disabled switch against the same image with all switches on. Time saved is off minus on. DockQ change is on minus off. Follow the [fixed protocol](benchmark/README.md) for any new runs. Specify both cycle bounds, count the first pass and explicitly set 200 diffusion steps for all models. The default Mol-1 run uses 144 steps. Keep device traces and raw result files outside Git.

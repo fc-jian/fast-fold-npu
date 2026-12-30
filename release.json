@@ -1,6 +1,6 @@
 {
   "project": "fast-fold-npu",
-  "version": "0.2.1",
+  "version": "0.5.0",
   "platform": "linux/arm64",
   "host_python": ">=3.11",
   "runtime": "Apptainer",
@@ -26,7 +26,8 @@
       "launch.json",
       "fold_ranking_scores.csv"
     ],
-    "selected_path": "result.json#/selected/cif"
+    "selected_path": "result.json#/selected/cif",
+    "inspect": "tools/ffn.py info"
   },
   "count_first_pass": true,
   "models": {
@@ -52,22 +53,22 @@
   "source_license": "MIT",
   "third_party": "THIRD_PARTY.md",
   "image": {
-    "file": "fast-fold-npu-0.2.1-aarch64-lean-zstd.sif",
-    "sha256": "8eb72b3a514ecb61f0facfa0047cd6f48cf792332f6df0e02bcd5b94fd6852a5",
-    "bytes": 440254464,
+    "file": "fast-fold-npu-0.5.0-aarch64-lean-zstd.sif",
+    "sha256": "0ec238660331e9dee244914b8151bc1159f85594b42ef87537ca766c768748f5",
+    "bytes": 473010176,
     "includes_checkpoints": false,
     "published": false,
     "npu_validated": true,
     "registry": "ghcr.io"
   },
   "native": {
-    "abi": 1,
+    "abi": 22,
     "library": "libffpair.so",
-    "sha256": "4de30ca74a3693e56b74aa7bcd58c1faa3cebe36be1b04914374bcab9ce8b405",
-    "entries": 10,
+    "sha256": "941ca3ba57fec7a3f64b0fa06e6e6d643f7a87eec343e54b1b6dfc3f70f7a62b",
+    "entries": 29,
     "kernel_prefix": "ff_",
     "submodule": "third_party/fast-fold-ascend-ops",
-    "revision": "aaff232c0ed96a19d3a7d4383e0365c851baecf6"
+    "revision": "c587990bcae9b9c46d461625ee3536fc318f9ddc"
   },
   "benchmark": {
     "seed": 101,
@@ -96,6 +97,13 @@
     "cuda_executable_sha256": "e68af37da2007cf6b9b6de9a765ae2d947d3e96b3cec50555b2d11a436b71bd9",
     "runs": "benchmark/data/runs.csv",
     "scores": "benchmark/data/scores.csv",
-    "measured_npu_image_sha256": "9ebe0da1334e22d2909793a8e7258af5030c4f7a26ada023403f58d05cdaaf29"
+    "measured_npu_image_sha256": "0ec238660331e9dee244914b8151bc1159f85594b42ef87537ca766c768748f5",
+    "batch": 5,
+    "control_gpu": "A100-SXM4-80GB",
+    "repeats": "benchmark/data/repeats.csv",
+    "switches": "benchmark/data/switches.csv",
+    "ablations": "benchmark/data/ablations.csv",
+    "execution": "benchmark/data/execution.csv",
+    "profiles": "benchmark/data/profile.csv"
   }
 }

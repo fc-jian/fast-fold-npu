@@ -14,6 +14,21 @@ Use one native job object or a one-element JSON list per process. `tools/ffn.py 
 
 The examples are small interface tests. Mixed chains trigger the complete component dictionary automatically. `--full-ccd` forces it for an ordinary protein as well.
 
+### Image checks
+
+The measured 0.5.0 image passed **seven requests per model at the full 1 × 5 budget**. Each used seed 101, 200 diffusion steps and 10, 10 or 20 total passes for OpenDDE v2, Protenix v2 and Mol-1. All 105 candidates retained the expected atom count. For a given model and sample index, the mixed complex produced identical CIF hashes and ranking scores with relative, absolute, gzip and inline alignments. These four requests retained 970 atoms and three alignment rows. The remaining requests covered the linked complex (331 atoms), the modified polymer (609 atoms) and a template with a nonempty atom mask.
+
+The same seven inputs per model also passed a short test with one pass, four steps and one sample. These tests check file handling and output integrity. The [performance panel](../benchmark/README.md) uses separate inputs and external references.
+
+On a host with one allocated NPU, set the [image and checkpoint paths](../README.md#run-a-prediction). With a local `1ubq.cif` in `$TEMPLATES`, run from the project root. The [test script](../tests/check_image.py) requires a fresh output path and retains the logs.
+
+```bash
+python3 -B tests/check_image.py --model opendde_v2 --out "$RUN/input-checks" \
+  --mmcif-dir "$TEMPLATES" --full
+```
+
+Use `--model protenix2` or `--model mol1` to check another model. Omit `--full` for the short test, or omit `--mmcif-dir` to skip the template case.
+
 ## External A3M
 
 Resolve relative paths against the directory containing the input JSON. An absolute path can point outside the working tree. The host reads the specified UTF-8 plain or gzip file, places its content in the staged request, then binds the temporary directory read-only. There is no need to edit container paths.

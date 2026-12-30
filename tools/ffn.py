@@ -153,6 +153,8 @@ def execute(args):
             value = getattr(args, flag)
             if value is not None:
                 params.append("--" + flag.replace("_", "-") + "=" + str(value))
+        if args.disable:
+            params.append("--disable=" + args.disable)
         if args.full_ccd:
             params.append("--full-ccd")
         cmd += (
@@ -160,18 +162,19 @@ def execute(args):
             + bind(Path(d), "/in")
             + bind(output.parent, "/out", "rw")
         )
-        if args.profile_diffusion:
+        if args.profile_diffusion or args.profile_trunk:
             # Only the entry point is instrumented. All operator modules come from the SIF.
             entry = Path(d) / "profile_entry.py"
             source = (HERE / "engine/run.py").read_text(encoding="utf-8")
             hook = "        def trunk(m, args, outputs):"
             if source.count(hook) != 1:
                 raise ValueError("Unrecognized engine entry point")
+            target = "pairformer_stack" if args.profile_trunk else "diffusion_module"
             entry.write_text(
                 source.replace(
                     hook,
                     "        import device_window\n"
-                    "        device_window.timed_window(self.model.diffusion_module, a.out, record)\n"
+                    f"        device_window.timed_window(self.model.{target}, a.out, record, trunk={args.profile_trunk})\n"
                     + hook,
                 ),
                 encoding="utf-8",
@@ -182,7 +185,7 @@ def execute(args):
         subprocess.run([*cmd, str(image), *params], check=True, env=env)
         elapsed = time.perf_counter() - tic
     result = json.loads((output / "result.json").read_bytes())
-    if args.profile_diffusion and result.get("profile_steps") != [6, 7, 8, 9]:
+    if (args.profile_diffusion or args.profile_trunk) and result.get("profile_steps") != [6, 7, 8, 9]:
         raise ValueError("Incomplete profiling window")
     selected = result["selected"]
     path = (output / selected["cif"]).resolve(strict=True)
@@ -234,7 +237,12 @@ def execute(args):
         weights_sha256=MODELS[args.model][1],
         result_sha256=digest(output / "result.json"),
     )
-    if args.profile_diffusion:
+    if args.disable:
+        if result.get("disabled") != sorted(set(args.disable.split(","))):
+            raise ValueError("Disabled groups do not match request")
+        receipt["disabled"] = result["disabled"]
+    if args.profile_diffusion or args.profile_trunk:
+        receipt["profile_phase"] = "trunk_block" if args.profile_trunk else "diffusion_step"
         receipt["profile_steps"] = result["profile_steps"]
         receipt["instrumented"] = True
         receipt["e2e_seconds_with_profiling"] = receipt.pop("e2e_seconds")
@@ -280,14 +288,23 @@ def main(argv=None, fixed=False):
     p.add_argument(
         "--mmcif-dir", type=Path, help="Read-only local mmCIF library for templatesPath"
     )
+    p.add_argument("--disable", default="", help="Comma separated optimization groups for ablation")
     p.add_argument("--full-ccd", action="store_true")
-    p.add_argument(
+    profiles = p.add_mutually_exclusive_group()
+    profiles.add_argument(
+        "--profile-trunk",
+        action="store_true",
+        help="Collect CANN tasks for Pairformer blocks 6 through 9 of the first trunk pass.",
+    )
+    profiles.add_argument(
         "--profile-diffusion",
         action="store_true",
         help="Collect CANN device tasks for steps 6 through 9. Use a matching source checkout.",
     )
     a = p.parse_args(argv)
-    if a.profile_diffusion and (
+    if a.disable and (a.action != "run" or a.engine != "ascend"):
+        p.error("--disable requires an Ascend run")
+    if (a.profile_diffusion or a.profile_trunk) and (
         fixed
         or a.action != "run"
         or "," in a.seeds

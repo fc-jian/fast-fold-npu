@@ -34,7 +34,7 @@ Use a package index or local wheelhouse with the listed Linux ARM64 builds, incl
 ```bash
 source /usr/local/Ascend/cann-9.0.1/set_env.sh
 bash build/pack.sh "$STAGE" "$WORK/package"
-export FFN_IMAGE="$WORK/package/fast-fold-npu-0.2.1-aarch64-lean-zstd.sif"
+export FFN_IMAGE="$WORK/package/fast-fold-npu-0.5.0-aarch64-lean-zstd.sif"
 (cd "$WORK/package" && sha256sum --check image.sha256)
 python3 -B tools/ffn.py info
 ```

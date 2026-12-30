@@ -4,13 +4,19 @@ All-atom structure prediction on Ascend 910C with **OpenDDE v2**, **Protenix v2*
 
 [Run a prediction](#run-a-prediction) · [All-atom input and A3M](docs/inputs.md) · [Weights](docs/weights.md) · [Build](docs/build.md) · [Benchmark](benchmark/README.md) · [Agent guide](AGENTS.md)
 
-The [fast-fold-ascend-ops](third_party/fast-fold-ascend-ops) submodule supplies ten Ascend C kernels and their Python bindings. This repository handles model adapters, input validation, inference and SIF packaging. Clone with `--recurse-submodules` or run `git submodule update --init --recursive` after cloning. The SIF includes the compiled library.
+The [fast-fold-ascend-ops](third_party/fast-fold-ascend-ops) submodule supplies 29 Ascend C operations and their Python bindings. This repository handles model adapters, input validation, inference and SIF packaging. Clone with `--recurse-submodules` or run `git submodule update --init --recursive` after cloning. The SIF includes the compiled library.
 
 ## Performance at fixed inference settings
 
-The [0.2.1 slim image used for timing](benchmark/README.md#inputs-and-methods) ran the same **eight inputs** as the fixed Raw and A100 controls. Each point reports the elapsed time for one complete process, including startup, loading and all five outputs. Each run used **one seed (101), five samples and 200 diffusion steps**. OpenDDE v2 and Protenix v2 used 10 trunk passes. Mol-1 used 20. Counts include the first pass.
+The [0.5.0 slim image](benchmark/README.md#inputs-and-methods) ran the same **eight length-spaced antibody–antigen inputs** as the two controls. Each point reports the elapsed time for one complete process, including startup, loading and all five outputs. Each run used **one seed (101), five samples and 200 diffusion steps**. OpenDDE v2 and Protenix v2 used 10 trunk passes. Mol-1 used 20. Counts include the first pass.
 
-![End-to-end time on linear axes for 236–911 tokens. Speedup over Raw is 3.02× for OpenDDE v2, 2.98× for Protenix v2 and 3.19× for Mol-1.](benchmark/figures/time.png)
+| Mean seconds per input ↓ | Passes / steps | colabfold-cuda on A100 | Raw on 910c | fast-fold-npu on 910c | Speedup over Raw |
+|---|---:|---:|---:|---:|---:|
+| OpenDDE v2 | 10 / 200 | 37.19 | 300.68 | 69.01 | **4.36×** |
+| Protenix v2 | 10 / 200 | 17.72 | 212.55 | 41.34 | **5.14×** |
+| Mol-1 | 20 / 200 | 48.55 | 362.59 | 75.81 | **4.78×** |
+
+![End-to-end time in seconds on linear axes for 236–911 tokens. The optimized 910c path is faster than Raw on all three models. A100 remains faster overall.](benchmark/figures/time.png)
 
 [Vector PDF](benchmark/figures/time.pdf) · [Protocol and timings](benchmark/README.md#runtime)
 
@@ -22,7 +28,9 @@ Each panel pairs **Raw on 910c** and **fast-fold-npu on 910c** for 24 model and 
 
 [Vector PDF](benchmark/figures/accuracy.pdf) · [Scores and individual losses](benchmark/README.md#paired-dockq)
 
-OpenDDE v2 lost more than 0.05 Top-1 DockQ on three inputs, with the largest drop on 10FJ (−0.5359). All Top-1 losses for Protenix v2 and Mol-1 were below 0.05. Eight inputs and one seed cannot establish accuracy equivalence.
+Across the 24 pairs, neither Top-1 nor Oracle DockQ dropped by more than 0.05 against Raw. The largest Top-1 loss was 0.0451 for OpenDDE v2 on 9LSZ. The largest Oracle loss was 0.0498 for Protenix v2 on 9P4F. These eight cases and one seed cannot establish accuracy equivalence.
+
+The [A100 comparison](benchmark/README.md#paired-dockq) uses a separate implementation. OpenDDE v2 on 9Z63 scored 0.7187 Top-1 on A100 and 0.0023 on both 910c paths.
 
 ## Run a prediction
 
@@ -33,12 +41,12 @@ python3 -B tools/ffn.py check --input examples/complex.json
 python3 -B -m unittest discover -s tests -q
 ```
 
-[Build the slim SIF](docs/build.md) from verified sources on ARM64. The [verified build](image.sha256) is **419.86 MiB** and includes the complete chemical dictionary. GitHub Container Registry is planned. No public tag is available. Follow the [checkpoint guide](docs/weights.md) to review model terms and install authorized weights.
+[Build the slim SIF](docs/build.md) from verified sources on ARM64. The [verified build](image.sha256) is **451.10 MiB** and includes the complete chemical dictionary. GitHub Container Registry is planned. No public tag is available. Follow the [checkpoint guide](docs/weights.md) to review model terms and install authorized weights.
 
-Set `FFN_IMAGE` to the file from your build. Use the checksum from your build. `image.sha256` identifies the verified build. The following example uses a fresh output directory.
+The checkpoint tool verifies the original framework file and installs it unchanged. The runtime packs the weights in memory. Set `FFN_IMAGE` to the file from your build and verify it against the checksum produced by that build. This example uses a fresh output directory.
 
 ```bash
-export FFN_IMAGE="$WORK/package/fast-fold-npu-0.2.1-aarch64-lean-zstd.sif"
+export FFN_IMAGE="$WORK/package/fast-fold-npu-0.5.0-aarch64-lean-zstd.sif"
 export FFN_WEIGHTS="$HOME/.local/share/fast-fold-npu/models"
 export RUN="$(mktemp -d)"
 python3 -B tools/checkpoints.py opendde_v2 --download --dest "$FFN_WEIGHTS"
@@ -57,8 +65,8 @@ Change `--model` to `protenix2` or `mol1` with the corresponding authorized file
 ## What runs on the NPU
 
 - [Grouped parameter transfer](engine/weights.py) loads the framework tensors with strict shape and key checks.
-- [Pair operations](engine/pair.py) use PyTorch and CANN for matrix products and attention. Custom kernels handle gating, layout, normalization and residuals.
-- [Diffusion](engine/diffusion_ops.py) uses request-local caches, graph replay and fused ReLU with segmented sums. Protenix v2 retains FP32 sampling and attention. OpenDDE v2 and Mol-1 use [mixed precision](docs/precision.md).
+- [Pair operations](engine/pair.py) fuse normalization with bias projection, generate head-major tensors, run shared-bias attention and combine output gating with projection and residual addition. [MSA](engine/msa.py) and [template](engine/template.py) adapters reuse invariant work.
+- [Diffusion](engine/diffusion_ops.py) uses per-request caches, grouped conditioning, packed atom windows and graph replay. The [precision policy](docs/precision.md) keeps coordinate updates in FP32 and uses selective FP16 for Protenix v2.
 - [Input preparation](engine/job_input.py) selects the full chemical dictionary when needed. The [launcher](tools/ffn.py) verifies candidate files and sampling work.
 
 ## Credits and license

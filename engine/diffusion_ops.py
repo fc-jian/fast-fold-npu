@@ -1,4 +1,6 @@
 """Request-local inference specializations shared by the frozen denoisers."""
+
+import os
 import torch
 
 
@@ -53,6 +55,7 @@ def fixed_bias(m, stats):
             if not state:
                 return fn(q, kv, *args, **kw)
             return original(q_x=q, kv_x=kv, **state)
+
         return call
 
     core.forward = capture
@@ -70,11 +73,14 @@ def install_protenix(runner, record):
     net = model.diffusion_module
     accelerate(model, record)
     decoder(net.atom_attention_decoder)
-    stats = record["diffusion_ops"] = dict(token=0, atom=0, mode="fp32")
-    resets = [invariants.atom_encoder(net.atom_attention_encoder, record), static_layout(net.normalize)]
-    for m in net.modules():
-        if type(m).__name__ == "AttentionPairBias":
-            resets.append(fixed_bias(m, stats))
+    resets = [static_layout(net.normalize)]
+    half = os.getenv("FF_DN_HALF", "1") == "1"
+    if not half:
+        stats = record["diffusion_ops"] = dict(token=0, atom=0, mode="fp32")
+        resets.append(invariants.atom_encoder(net.atom_attention_encoder, record))
+        for m in net.modules():
+            if type(m).__name__ == "AttentionPairBias":
+                resets.append(fixed_bias(m, stats))
 
     conditioning = net.diffusion_conditioning
     original = conditioning.forward
@@ -86,6 +92,15 @@ def install_protenix(runner, record):
         return original(*args, **kw)
 
     conditioning.forward = forward
+    if half:
+        # Keep coordinate updates, the outer residuals and all unmodified
+        # framework modules in FP32. Only packed attention and transitions
+        # switch precision. Clear the per-request caches before the next seed.
+        import denoise
+
+        record["diffusion_ops"] = dict(mode="selective-fp16")
+        resets.append(denoise.install(net, record, torch.float16))
+        resets.append(invariants.install(net, record, torch.float16))
     resets.append(fast.wrap_denoiser(net, record, amp=False))
 
     def new_seed():

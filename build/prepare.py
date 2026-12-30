@@ -18,7 +18,10 @@ KALIGN = {
     "kalign_3.3.5-1.dsc": "6fddcf3d4767157fcc103ee81a5c70dec1c31d8f220702f9c1d656b014b50301",
 }
 FILES = {
-    **{n: ("https://deb.debian.org/debian/pool/main/k/kalign/" + n, h) for n, h in KALIGN.items()},
+    **{
+        n: ("https://deb.debian.org/debian/pool/main/k/kalign/" + n, h)
+        for n, h in KALIGN.items()
+    },
     "mol1.tar.gz": (
         "https://codeload.github.com/molence/Mol-1/tar.gz/e6e64866ee89640a91cef7ee777a85f1d8be03bb",
         "0dc6f0e4bb2f41406ae4702f4a544fa95efa720eaf1bb07e1b968b6cd4fc1c4c",
@@ -56,7 +59,10 @@ def copy(source, directory, name):
 def prepare(dest, archives, download):
     dest.mkdir(parents=True)
     assets = {
-        n: h for h, n in (line.split() for line in (HERE / "assets.sha256").read_text().splitlines())
+        n: h
+        for h, n in (
+            line.split() for line in (HERE / "assets.sha256").read_text().splitlines()
+        )
     }
     for name, (url, digest) in FILES.items():
         path = archives / name
@@ -90,7 +96,10 @@ def prepare(dest, archives, download):
                             copy(archive.extractfile(item), dest / "assets", item.name)
                     else:
                         rel = item.name.split("/", 1)[-1]
-                        if rel.startswith("mol/") or rel in {"LICENSE", "THIRD_PARTY_NOTICES.md"}:
+                        if rel.startswith("mol/") or rel in {
+                            "LICENSE",
+                            "THIRD_PARTY_NOTICES.md",
+                        }:
                             copy(archive.extractfile(item), dest / "repo/Mol-1", rel)
     for name, digest in assets.items():
         verify(dest / "assets" / name, digest)
@@ -100,10 +109,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("staging", type=Path)
     parser.add_argument(
-        "--offline", type=Path, help="Directory containing the pinned source and binary archives"
+        "--offline",
+        type=Path,
+        help="Directory containing the pinned source and binary archives",
     )
     args = parser.parse_args()
     if args.staging.resolve().is_relative_to(HERE.parent):
         parser.error("Keep the staging directory outside the checkout")
     with tempfile.TemporaryDirectory() as temp:
-        prepare(args.staging.resolve(), args.offline or Path(temp), args.offline is None)
+        prepare(
+            args.staging.resolve(), args.offline or Path(temp), args.offline is None
+        )

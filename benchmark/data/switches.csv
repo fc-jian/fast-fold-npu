@@ -1,0 +1,50 @@
+disabled,models,stage,description
+output-gap,opendde_v2 protenix2 mol1,trunk,Space the output planes of square batched matrix products before crop and normalization.
+update-norm,opendde_v2 protenix2 mol1,diffusion,Combine the scaled residual update with the next adaptive normalization when both are eligible.
+split-proj,opendde_v2 protenix2 mol1,diffusion,Store packed token projections as separate groups directly from matrix multiplication.
+template-proj,opendde_v2 protenix2 mol1,trunk,Reuse invariant template feature projections and share the pair term inside each pass.
+bias-norm,opendde_v2 protenix2 mol1,trunk,Optimize single-state attention bias normalization and its narrow projection.
+bias-attention,opendde_v2 protenix2 mol1,trunk,Compute shared-bias triangle attention in a mixed matrix and vector kernel.
+diffusion-attention,protenix2 mol1,diffusion,Use the mixed shared-bias kernel on eligible 48-channel denoising attention heads.
+diffusion-heads,opendde_v2,diffusion,Store projections in head-major order for long expanded token sequences.
+gate-project,opendde_v2 protenix2 mol1,trunk,"Fuse output gating, cropping, projection and the residual update in triangle attention."
+ordered-projection,opendde_v2,trunk,Match the reference reduction order when fusing wide projections on unaligned lengths.
+attention-pipeline,opendde_v2 protenix2 mol1,trunk,Select three to five attention stages by shape. Disabling fixes the depth at three in both trunk and diffusion.
+norm-project,opendde_v2 protenix2 mol1,trunk,Produce normalized activations and the narrow bias projection together.
+replay,opendde_v2 protenix2 mol1,diffusion,Capture and replay the denoising network on the device. Disabling runs every step eagerly.
+atom-cache,opendde_v2 protenix2 mol1,diffusion,Reuse invariant atom encoder work and enable the cached atom reduction path.
+segment,opendde_v2 protenix2 mol1,diffusion,Apply a fused ReLU and segmented sum to compatible atom groups.
+time-share,opendde_v2 protenix2 mol1,diffusion,Share the timestep embedding within a batch. This also affects broadcast-dependent conditioning paths.
+weights,opendde_v2 protenix2 mol1,startup,Skip redundant initialization and copy validated parameter groups directly from the checkpoint.
+attention-tiles,opendde_v2 protenix2 mol1,trunk,Select query tiles and accumulator storage by shape and specialize long rows in attention.
+head-strip,mol1,trunk,Schedule neighboring 320-channel input rows together for large four-way projections.
+crop-tiles,opendde_v2 protenix2 mol1,trunk,Group adjacent transpose tiles and specialize normalization by channel count.
+attention-round,opendde_v2 protenix2 mol1,trunk,Round triangle sigmoid gates before multiplication. This tests a numerical choice.
+template-mask,opendde_v2,trunk,Share template slots using the explicit geometry checks in OpenDDE v2.
+msa-transition,opendde_v2 protenix2 mol1,trunk,Use packed projections for the alignment transition.
+msa-weight,opendde_v2 protenix2 mol1,trunk,Reuse alignment weighting work when its inputs are unchanged.
+memory,opendde_v2 protenix2 mol1,process,Select the allocator policy by sequence length and input type. This affects graph capture and shutdown.
+batch-dot,opendde_v2 protenix2 mol1,trunk,"Multiply padded, strided batches in the custom square matrix kernel."
+direct-down,opendde_v2 protenix2 mol1,trunk,Write chunked pair transition outputs directly into the destination.
+project-down,protenix2,trunk,Fuse eligible 256-channel transition down projections with residual addition.
+aux-pair,opendde_v2 protenix2 mol1,trunk,Use the optimized pair update on eligible auxiliary stacks.
+project-add,opendde_v2 protenix2 mol1,trunk,Project triangle attention outputs and add the residual while transposing axes.
+output-proj,opendde_v2 protenix2 mol1,trunk,Combine the value and gate projections with the triangle residual.
+pair-proj,opendde_v2 protenix2 mol1,trunk,"Combine triangle input projections, sigmoid gates and layout conversion."
+crop-norm,opendde_v2 protenix2 mol1,trunk,Crop and normalize channel-major products in one launch.
+head-layout,opendde_v2 protenix2 mol1,trunk,Project triangle attention into head-major storage directly. Disabling also switches off dependent shared-bias attention and output fusions.
+transition-proj,opendde_v2 protenix2 mol1,trunk,Fuse paired projections with the SwiGLU transition activation.
+imports,opendde_v2 protenix2 mol1,startup,Use indexed dependency bytecode and defer frequent garbage collection during import.
+scale-add,opendde_v2 protenix2 mol1,diffusion,Fuse the scaled residual update in conditioned token blocks.
+strided-gate,opendde_v2 protenix2 mol1,diffusion,Apply gates directly from strided projection storage.
+condition,opendde_v2 protenix2 mol1,diffusion,Group the adaptive parameters and gates for token conditioning.
+windows,opendde_v2 protenix2 mol1,diffusion,Pack local atom attention windows in a device kernel.
+shared-pair,mol1,diffusion,Reuse the cached conditioning pair tensor within a denoising batch.
+diffusion-layout,opendde_v2,diffusion,Use the long-sequence attention layout for expanded token sequences.
+diffusion-proj,opendde_v2 protenix2 mol1,diffusion,Fuse the adaptive transition input projections with activation.
+diffusion-fa,opendde_v2 protenix2 mol1,diffusion,Use the second-generation fused attention interface in the denoiser.
+diffusion-half,protenix2,diffusion,Use selective FP16 in Protenix v2 denoising. The FP32 path also changes which fusions are eligible.
+residual-rows,protenix2 mol1,trunk,Use wider tiles for the dual residual projection and enable eligible fused consumers.
+residual-norm,protenix2 mol1,trunk,Normalize the BF16 residual inside the first triangle output projection.
+residual-bias,protenix2 mol1,trunk,Produce the normalized state and the narrow bias inside the second triangle output projection.
+wide-gate,protenix2,diffusion,Keep the outer scale and residual in FP32 while fusing the attention update with adaptive normalization.

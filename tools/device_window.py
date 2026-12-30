@@ -6,7 +6,7 @@ import torch
 import time
 
 
-def timed_window(net, output, record):
+def timed_window(net, output, record, *, trunk=False):
     ptr = c.c_void_p
     prof = c.CDLL("libmsprofiler.so")
     if not hasattr(prof, "aclprofInit"):
@@ -55,4 +55,15 @@ def timed_window(net, output, record):
             record["profile_steps"] = [6, 7, 8, 9]
             print("Device timing recorded", dt, flush=True)
 
-    net.register_forward_hook(after)
+    if trunk:
+        blocks = [
+            layer for layer in net.blocks if type(layer).__name__ == "PairformerBlock"
+        ]
+        if len(blocks) < 9:
+            raise ValueError(
+                "At least nine Pairformer blocks are required for this profile"
+            )
+        for layer in blocks[:9]:
+            layer.register_forward_hook(after)
+    else:
+        net.register_forward_hook(after)

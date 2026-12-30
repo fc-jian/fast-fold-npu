@@ -2,9 +2,11 @@
 
 import argparse
 import csv
-from itertools import product
+from collections import Counter
+from functools import lru_cache
+from itertools import combinations_with_replacement, product
 import json
-from math import fsum, isfinite
+from math import ceil, factorial, fsum, isfinite, prod
 from pathlib import Path
 import re
 from statistics import mean
@@ -25,7 +27,7 @@ CASES = {
 }
 TIMERS = ("trunk_s", "diffusion_s", "confidence_s")
 RAW_IMAGE = "e31b35fd08fb9eb201ee2dc70ddb15577590d0f353796d857e17feb3862eaa26"
-FAST_IMAGE = "9ebe0da1334e22d2909793a8e7258af5030c4f7a26ada023403f58d05cdaaf29"
+FAST_IMAGE = "0ec238660331e9dee244914b8151bc1159f85594b42ef87537ca766c768748f5"
 CUDA = "59eb662173abe784d8a483e993406a2888902e1ab9e7bea992e9cbaddc3e9144"
 
 
@@ -42,7 +44,7 @@ def require(valid, detail):
 def validated(runs, scores):
     """Require the full Cartesian product before computing any means."""
     expected = set(product(PASSES, CASES, ROUTES))
-    references, checkpoints, inputs, records = {}, {}, {}, {}
+    references, checkpoints, inputs, records, pools = {}, {}, {}, {}, {}
     for record in runs:
         r = record.copy()
         model, pdb, route = key = r["model"], r["pdb"], r["route"]
@@ -86,6 +88,12 @@ def validated(runs, scores):
         r["stage_s"] = fsum(r[t] for t in TIMERS)
         r["other_s"] = r["e2e_s"] - r["stage_s"]
         require(r["other_s"] >= 0, key)
+        pool = int(r["msa_rows"])
+        require(pool > 0 and pools.setdefault(pdb, pool) == pool, (key, "MSA pool"))
+        if route == GPU:
+            require(
+                int(r["msa_limit"]) == (1280 if model == "opendde_v2" else 1024), key
+            )
         if route != GPU:
             features = int(r["input_atoms"]), int(r["msa_rows"])
             require(inputs.setdefault((model, pdb), features) == features, key)
@@ -94,7 +102,7 @@ def validated(runs, scores):
             require(0 < float(r["ready_s"]) <= r["e2e_s"], key)
         records[key] = r
     require(not expected and len(set(references.values())) == 8, "time panel")
-    pending = set(product(PASSES, CASES, (RAW, FAST), range(5)))
+    pending = set(product(PASSES, CASES, ROUTES, range(5)))
     candidates = {}
     for s in scores:
         model, pdb, route = key = s["model"], s["pdb"], s["route"]
@@ -102,7 +110,7 @@ def validated(runs, scores):
         rank, q = float(s["ranking_score"]), float(s["dockq"])
         require((*key, sample) in pending and s["seed"] == "101", (key, sample))
         pending.remove((*key, sample))
-        require(isfinite(rank) and 0 <= q <= 1, key)
+        require(isfinite(rank) and 0 <= q <= 1 and int(s["mappings"]) > 0, key)
         candidates.setdefault(key, []).append((sample, rank, q))
     require(not pending, "score panel")
     pairs = []
@@ -116,7 +124,7 @@ def validated(runs, scores):
             seed=101,
             samples=5,
         )
-        for route, name in ((RAW, "framework"), (FAST, "optimized")):
+        for route, name in ((GPU, "cuda"), (RAW, "framework"), (FAST, "optimized")):
             opts = candidates[m, pdb, route]
             first = min(opts, key=lambda x: (-x[1], x[0]))
             oracle = min(opts, key=lambda x: (-x[2], x[0]))
@@ -130,6 +138,9 @@ def validated(runs, scores):
             point["delta_" + metric] = (
                 point["optimized_" + metric] - point["framework_" + metric]
             )
+            point["delta_cuda_" + metric] = (
+                point["optimized_" + metric] - point["cuda_" + metric]
+            )
         pairs.append(point)
     return records, pairs
 
@@ -138,18 +149,125 @@ def panel():
     return validated(read("runs"), read("scores"))
 
 
+@lru_cache(maxsize=None)
+def resampling_weights(n):
+    """Count ordered bootstrap resamples with the same multiplicities."""
+    samples = []
+    for indices in combinations_with_replacement(range(n), n):
+        counts = Counter(indices)
+        ways = factorial(n) // prod(factorial(v) for v in counts.values())
+        samples.append((indices, ways))
+    require(sum(w for _, w in samples) == n**n, "resampling weights")
+    return samples
+
+
+def paired_statistics(deltas):
+    """Exact case-level bootstrap percentiles and two-sided sign flips.
+
+    The eight lengths were deliberately spaced. These describe sensitivity
+    within the panel, with no claim about random population sampling.
+    """
+    n = len(deltas)
+    shift = fsum(deltas) / n
+    samples = sorted(
+        (fsum(deltas[i] for i in idx) / n, w) for idx, w in resampling_weights(n)
+    )
+
+    def percentile(p):
+        target = ceil(n**n * p)
+        for value, count in samples:
+            target -= count
+            if target <= 0:
+                return value
+        raise ArithmeticError("Incomplete resample counts")
+
+    threshold = abs(fsum(deltas))
+    extreme = sum(
+        abs(fsum(v * s for v, s in zip(deltas, signs))) >= threshold
+        for signs in product((-1, 1), repeat=n)
+    )
+    return dict(
+        mean_change=shift,
+        bootstrap_95=[percentile(0.025), percentile(0.975)],
+        sign_flip_p=extreme / 2**n,
+    )
+
+
+def gap_budget(times, stages):
+    """Compare a fixed-overhead thought experiment with the observed A100 process."""
+    measured = fsum(stages[FAST][k] for k in TIMERS)
+    other = stages[FAST]["other_s"]
+    room = times[GPU] - other
+    gap = times[FAST] - times[GPU]
+    return {
+        "time_gap_s": gap,
+        "stage_s": measured,
+        "other_gap_fraction": (other - stages[GPU]["other_s"]) / gap
+        if gap > 0
+        else None,
+        "remaining_stage_budget_s": room,
+        "required_stage_speedup_if_other_fixed": measured / room if room > 0 else None,
+        "stage_time_ratio": measured / fsum(stages[GPU][k] for k in TIMERS),
+    }
+
+
+def by_length(records, model):
+    """Compare the two equal-sized halves of the fixed panel, in token order."""
+    cases = sorted(CASES, key=CASES.get)
+    middle = len(cases) // 2
+    for group in (cases[:middle], cases[middle:]):
+
+        def seconds(route, field):
+            return fsum(records[model, pdb, route][field] for pdb in group)
+
+        gap = seconds(FAST, "e2e_s") - seconds(GPU, "e2e_s")
+        other = seconds(FAST, "other_s") - seconds(GPU, "other_s")
+        yield {
+            "cases": group,
+            "npu_over_a100_time": {
+                field: seconds(FAST, field) / seconds(GPU, field)
+                for field in ("e2e_s", "stage_s", *TIMERS)
+            },
+            "gap_share_outside_stages": other / gap if gap else None,
+        }
+
+
 def summary(records, pairs):
     for m in PASSES:
         rows = [row for row in pairs if row["model"] == m]
         times = {r: mean(records[m, pdb, r]["e2e_s"] for pdb in CASES) for r in ROUTES}
+        stages = {
+            route: {
+                t: mean(records[m, pdb, route][t] for pdb in CASES)
+                for t in (*TIMERS, "other_s")
+            }
+            for route in ROUTES
+        }
         yield {
             "model": m,
             "mean_seconds": times,
             "speedup_over_raw": times[RAW] / times[FAST],
             "throughput_vs_a100": times[GPU] / times[FAST],
+            "mean_stage_seconds": stages,
+            "by_length": list(by_length(records, m)),
+            "a100_gap": gap_budget(times, stages),
+            "paired_dockq": {
+                baseline: {
+                    metric: paired_statistics([row[prefix + metric] for row in rows])
+                    for metric in ("top1", "oracle")
+                }
+                for baseline, prefix in ((RAW, "delta_"), (GPU, "delta_cuda_"))
+            },
+            "top1_losses_over_0.05_vs_a100": {
+                row["pdb"]: row["delta_cuda_top1"]
+                for row in rows
+                if row["delta_cuda_top1"] < -0.05
+            },
             "mean_dockq": {
                 k: mean(row[k] for row in rows)
                 for k in (
+                    "cuda_top1",
+                    "cuda_oracle",
                     "framework_top1",
                     "optimized_top1",
                     "framework_oracle",
