@@ -37,21 +37,23 @@ The [A100 comparison](benchmark/README.md#paired-dockq) uses a separate implemen
 Use a Linux ARM64 host with Apptainer, the Ascend driver, CANN 9.0.1 and one allocated NPU. The launcher needs Python 3.11 or later. A device-free input check works immediately after cloning.
 
 ```bash
-git clone --branch perf/attention-fusion --recurse-submodules https://github.com/fc-jian/fast-fold-npu.git
+git clone --branch v0.6.0 --recurse-submodules https://github.com/fc-jian/fast-fold-npu.git
 cd fast-fold-npu
 python3 -B tools/ffn.py check --input examples/complex.json
 python3 -B -m unittest discover -s tests -q
 ```
 
-This branch uses a **438.29 MiB** development SIF with the full chemical dictionary and native ABI 23. [Build the image on ARM64](docs/build.md) from a recursive checkout of this branch. The build guide sets `WORK` and creates `$WORK/package`. Verify a local build using the checksum it generated. The [repository checksum](image.sha256) identifies the measured copy.
+Download the **438.29 MiB** [v0.6.0 slim image](docs/registry.md) from GitHub Container Registry. It includes the full chemical dictionary and the 32 kernels from fast-fold-ascend-ops v0.6.0 (ABI 23). Use a fresh destination or verify an existing file against [image.sha256](image.sha256).
 
 ```bash
-export FFN_IMAGE="$WORK/package/fast-fold-npu-0.6.0-dev3-aarch64-lean-zstd.sif"
-(cd "$WORK/package" && sha256sum --check image.sha256)
+export FFN_IMAGE="${XDG_CACHE_HOME:-$HOME/.cache}/fast-fold-npu/fast-fold-npu-0.6.0-aarch64-lean-zstd.sif"
+mkdir -p "$(dirname "$FFN_IMAGE")"
+apptainer pull "$FFN_IMAGE" oras://ghcr.io/fc-jian/fast-fold-npu:v0.6.0
+(cd "$(dirname "$FFN_IMAGE")" && sha256sum --check -) < image.sha256
 python3 -B tools/ffn.py info
 ```
 
-For a ready-made image, use the [public v0.5.0 SIF on GitHub Container Registry](docs/registry.md) in a separate checkout with its matching launcher. That version has its own [measurements and checksums](https://github.com/fc-jian/fast-fold-npu/tree/main).
+For a local [ARM64 build](docs/build.md), use the checksum from that build.
 
 Review the [model terms and checkpoint guide](docs/weights.md). The installer verifies each original checkpoint and keeps it unchanged. The runtime packs weights in memory. This example uses a fresh output directory.
 

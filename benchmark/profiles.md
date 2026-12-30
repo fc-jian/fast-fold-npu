@@ -19,7 +19,7 @@ The [24 execution records](data/execution.csv) correspond to the uninstrumented 
 
 ## Attention across the matrix and vector cores
 
-The [matrix core](https://github.com/fc-jian/fast-fold-ascend-ops/blob/ed87d55b538d249bd1e1a42d8d62ac1da4d56dd5/src/attention.cpp) computes the score product. Its two vector subcores add the shared bias and normalize complete softmax rows. After consuming a score tile the vector stage can overwrite the slot with probabilities. The matrix core consumes those probabilities for the value product. Synchronization protects the slot until it can be reused.
+The [matrix core](https://github.com/fc-jian/fast-fold-ascend-ops/blob/861ed5030703bb6bdd29bf6ee0e6022c9a838b24/src/attention.cpp) computes the score product. Its two vector subcores add the shared bias and normalize complete softmax rows. After consuming a score tile the vector stage can overwrite the slot with probabilities. The matrix core consumes those probabilities for the value product. Synchronization protects the slot until it can be reused.
 
 The measured target is `dav-2201`. Huawei’s [Fixpipe API](https://www.hiascend.com/doc_center/source/en/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0251.html) limits the route through the vector unified buffer (UB) and back to L1 to `NPU_ARCH 351x`. On this A3 we can place matrix results in L1 for the next matrix operation. The vector softmax still needs a handoff.
 

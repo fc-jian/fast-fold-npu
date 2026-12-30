@@ -29,7 +29,7 @@ mkdir "$OUT/cache" "$OUT/tmp"
 bash "$FF_OPS/compile.sh" "$OUT"
 "$FFN_ENV/bin/python" -B "$project/build/subset.py"
 (cd "$OUT/protein" && sha256sum -c FILES.sha256)
-sif="$OUT/fast-fold-npu-0.6.0-dev3-aarch64-lean-zstd.sif"
+sif="$OUT/fast-fold-npu-0.6.0-aarch64-lean-zstd.sif"
 python3.11 -B "$project/build/pack.py"
 python3.11 -B -m compileall -q -j "$threads" --invalidation-mode unchecked-hash \
     -x '/site-packages/|/opt/ff/framework/' \

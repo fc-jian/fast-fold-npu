@@ -15,7 +15,7 @@ These use only the Python standard library. The host CLI needs Python 3.11 or la
 
 ## Inference
 
-1. Check `image.published`. For this development checkout, [build the image](docs/build.md) or use a supplied copy of the measured SIF. Only the [stable release](docs/registry.md) has a public tag. Verify the digest shipped with the exact build. Read [the model terms and installation instructions](docs/weights.md). Use an authorized checkpoint. For restricted weights use the existing local file only.
+1. [Pull the v0.6.0 image](docs/registry.md) or [build it locally](docs/build.md). Verify the digest shipped with that build. Read [the model terms and installation instructions](docs/weights.md). Use an authorized checkpoint. For restricted weights use the existing local file only.
 2. Verify the SIF hash and run `python3 -B tools/ffn.py info`. Run `target` in a single-device allocation. The actual run repeats the device test.
 3. Use a new output path. Run `python3 -B tools/ffn.py run --model opendde_v2 --input examples/complex.json --out "$RUN/first"`. Never overwrite or reuse results. Inspect the exit code before opening `launch.json`.
 4. Read `result.json` and resolve `selected.cif` relative to that result directory. Check `engine`, `isolated`, `route.phases`, `input_atoms`, `input_msa_rows`, `msa` and any template masks. Keep the original JSON, file-backed ligands, alignments and structures private.

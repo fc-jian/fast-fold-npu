@@ -4,7 +4,7 @@
 
 Use the [panel](README.md#inputs-and-methods) to identify the eight public structures. The original requests, cropped coordinates, alignments, outputs and weights are external. Matching a PDB identifier alone is insufficient to reproduce a crop or an alignment. Check the request and reference SHA-256 values against [runs.csv](data/runs.csv). Use the same request for all methods. For a new public study, record your own case definitions, crops and digests.
 
-Review the [model terms](../docs/weights.md), configure one visible device and verify the image before timing. Both 910c methods use the exact SIF named by [release.json](../release.json). For a new build, measure both methods again and record the new digest.
+Review the [model terms](../docs/weights.md), configure one visible device and verify the image before timing. The archived 910c comparisons used the 0.6.0-dev3 SIF identified by `benchmark.measured_npu_image_sha256` in [release.json](../release.json). The v0.6.0 release has a separate file digest. For a new build, measure both methods again and record the new digest.
 
 ## One NPU run
 

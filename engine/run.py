@@ -15,7 +15,7 @@ from pathlib import Path
 import sys
 from job_input import prepare_input
 
-VERSION = "fast-fold-npu-0.6.0-dev3"
+VERSION = "fast-fold-npu-0.6.0"
 MODELS = {
     "protenix2": "protenix-v2.pt",
     "mol1": "mol-1-base.pt",

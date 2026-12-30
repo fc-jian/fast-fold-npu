@@ -207,7 +207,7 @@ shutil.copy2(src / "runscript.sh", root / ".singularity.d/runscript")
     json.dumps(
         {
             "org.label-schema.name": "fast-fold-npu",
-            "org.label-schema.version": "0.6.0-dev3",
+            "org.label-schema.version": "0.6.0",
         }
     )
 )

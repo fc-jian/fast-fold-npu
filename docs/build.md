@@ -1,6 +1,6 @@
 # Build the ARM64 SIF
 
-This branch builds the 0.6.0-dev3 development image. The [stable image on GHCR](registry.md) uses its own launcher and operator revision. Run these commands from the root of a recursive clone of this branch. The tested host uses **openEuler 24.03 LTS-SP1 on aarch64**, Python 3.11, CANN 9.0.1 and Apptainer 1.6.1. The image expects the host Ascend installation and driver under `/usr/local/Ascend`. The compiler target is `dav-2201`. Only `Ascend910_9382` was tested.
+These instructions build v0.6.0. For a prebuilt image, see [GHCR](registry.md). Run from a recursive checkout of the v0.6.0 tag. The tested host uses **openEuler 24.03 LTS-SP1 on aarch64**, Python 3.11, CANN 9.0.1 and Apptainer 1.6.1. The image expects the host Ascend installation and driver under `/usr/local/Ascend`. The compiler target is `dav-2201`. Only `Ascend910_9382` was tested.
 
 ## Fetch the operator library
 
@@ -34,7 +34,7 @@ Use a package index or local wheelhouse with the listed Linux ARM64 builds, incl
 ```bash
 source /usr/local/Ascend/cann-9.0.1/set_env.sh
 (umask 022 && bash build/pack.sh "$STAGE" "$WORK/package")
-export FFN_IMAGE="$WORK/package/fast-fold-npu-0.6.0-dev3-aarch64-lean-zstd.sif"
+export FFN_IMAGE="$WORK/package/fast-fold-npu-0.6.0-aarch64-lean-zstd.sif"
 (cd "$WORK/package" && sha256sum --check image.sha256)
 python3 -B tools/ffn.py info
 ```
@@ -56,4 +56,4 @@ Confirm the native device test passed and check each candidate's chains, atom co
 
 The packer excludes development headers, selected third-party tests and [interactive or plotting packages](../build/lean.py). Plot [benchmark results](../benchmark/README.md) outside the image. It strips debug information from selected shared libraries only when all allocated ELF sections still match. The image includes the full chemical dictionary, a protein subset and a bytecode index for the framework. Zstandard compression uses 1 MiB blocks.
 
-The [public package and runtime sources](registry.md) cover v0.5.0. Before distributing another build, review the definition, labels, dependencies and embedded notices under the [third-party terms](../THIRD_PARTY.md). Provide the new file digest and corresponding sources. Keep model weights external.
+The [public package and runtime sources](registry.md) cover v0.6.0. Before distributing another build, review the definition, labels, dependencies and embedded notices under the [third-party terms](../THIRD_PARTY.md). Provide the new file digest and corresponding sources. Keep model weights external.

@@ -157,7 +157,12 @@ class ReleaseTests(unittest.TestCase):
 
     def test_release_identity(self):
         data = META["image"]
-        self.assertEqual(analyze.FAST_IMAGE, data["sha256"])
+        self.assertEqual(
+            analyze.FAST_IMAGE, META["benchmark"]["measured_npu_image_sha256"]
+        )
+        self.assertEqual((OPS / "VERSION").read_text().strip(), META["version"])
+        self.assertEqual(META["native"]["version"], META["version"])
+        self.assertIn(META["version"], data["file"])
         self.assertEqual(
             (ROOT / "image.sha256").read_text().split(), [data["sha256"], data["file"]]
         )
