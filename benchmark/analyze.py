@@ -26,8 +26,8 @@ CASES = {
     "11YB": 911,
 }
 TIMERS = ("trunk_s", "diffusion_s", "confidence_s")
-RAW_IMAGE = "e31b35fd08fb9eb201ee2dc70ddb15577590d0f353796d857e17feb3862eaa26"
-FAST_IMAGE = "0ec238660331e9dee244914b8151bc1159f85594b42ef87537ca766c768748f5"
+RAW_IMAGE = "d2c2087d9cdda3d9c1a90cf5594ae0f5d187d1b8e815fa57407d60b9bb65a37e"
+FAST_IMAGE = "d2c2087d9cdda3d9c1a90cf5594ae0f5d187d1b8e815fa57407d60b9bb65a37e"
 CUDA = "59eb662173abe784d8a483e993406a2888902e1ab9e7bea992e9cbaddc3e9144"
 
 
@@ -232,6 +232,55 @@ def by_length(records, model):
         }
 
 
+def process_overhead(records, execution):
+    """Reconstruct disjoint intervals outside the three main timers."""
+    todo = set(product(PASSES, CASES))
+    result = {}
+    for row in execution:
+        key = (row["model"], row["pdb"])
+        require(key in todo, key)
+        todo.remove(key)
+        run = records[*key, FAST]
+        for field, timer in (
+            ("ready", "ready_s"),
+            ("get_pairformer_output", "trunk_s"),
+            ("sample_diffusion", "diffusion_s"),
+            ("run_confidence_head", "confidence_s"),
+        ):
+            require(float(row[field]) == float(run[timer]), (key, field))
+        start, imported, installed, ready, predict, saved, checked = (
+            float(row[k])
+            for k in (
+                "target_and_input",
+                "imported",
+                "installed",
+                "ready",
+                "predict",
+                "entry_through_save",
+                "validated",
+            )
+        )
+        # initialize is a duration inside the interval from imported to installed.
+        init = float(row["initialize"])
+        require(0 < init <= installed - imported, (key, "initialize"))
+        parts = dict(
+            entry_to_target_s=start,
+            framework_import_s=imported - start,
+            model_init_s=init,
+            setup_and_install_s=installed - imported - init,
+            installed_to_ready_s=ready - installed,
+            other_prediction_s=predict - run["stage_s"],
+            postprocess_and_save_s=saved - ready - predict,
+            validation_s=checked - saved,
+            launch_and_shutdown_s=run["e2e_s"] - checked,
+        )
+        require(all(isfinite(v) and v >= 0 for v in parts.values()), key)
+        require(abs(fsum(parts.values()) - run["other_s"]) < 1e-7, key)
+        result[key] = parts
+    require(not todo, sorted(todo))
+    return result
+
+
 def summary(records, pairs):
     for m in PASSES:
         rows = [row for row in pairs if row["model"] == m]
@@ -294,7 +343,14 @@ def main():
             writer = csv.DictWriter(out, fieldnames=list(pairs[0]))
             writer.writeheader()
             writer.writerows(pairs)
-    print(json.dumps(list(summary(records, pairs)), indent=2))
+    overhead = process_overhead(records, read("execution"))
+    results = list(summary(records, pairs))
+    for row in results:
+        samples = [overhead[row["model"], pdb] for pdb in CASES]
+        row["npu_other_mean_seconds"] = {
+            k: mean(r[k] for r in samples) for k in samples[0]
+        }
+    print(json.dumps(results, indent=2))
 
 
 if __name__ == "__main__":

@@ -13,7 +13,11 @@ OPS = ROOT / META["native"]["submodule"]
 sys.path.insert(0, str(ROOT / "benchmark"))
 import ablation  # noqa: E402
 import analyze  # noqa: E402
+import observe  # noqa: E402
+import paired  # noqa: E402
 import rates  # noqa: E402
+import compare  # noqa: E402
+import counters  # noqa: E402
 
 
 class ReleaseTests(unittest.TestCase):
@@ -75,9 +79,14 @@ class ReleaseTests(unittest.TestCase):
             "scores",
             "repeats",
             "switches",
+            "startup",
+            "paired",
             "ablations",
             "execution",
             "profiles",
+            "previous",
+            "pipeline",
+            "counters",
         ):
             path = "profile" if name == "profiles" else name
             self.assertEqual(spec[name], f"benchmark/data/{path}.csv")
@@ -97,7 +106,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(row[k], spec[k])
         summaries = list(analyze.summary(records, pairs))
         self.assertEqual(
-            [round(row["speedup_over_raw"], 2) for row in summaries], [4.36, 5.14, 4.78]
+            [round(row["speedup_over_raw"], 2) for row in summaries], [4.62, 5.36, 4.94]
         )
         self.assertEqual(
             [sorted(row["top1_losses_over_0.05"]) for row in summaries],
@@ -134,9 +143,11 @@ class ReleaseTests(unittest.TestCase):
             )
             self.assertGreater(gap["stage_s"], times[analyze.GPU])
             self.assertGreater(gap["other_gap_fraction"], 0.5)
-            self.assertEqual(
-                gap["required_stage_speedup_if_other_fixed"] is None,
-                row["model"] == "protenix2",
+            self.assertGreater(gap["remaining_stage_budget_s"], 0)
+            self.assertAlmostEqual(
+                gap["required_stage_speedup_if_other_fixed"]
+                * gap["remaining_stage_budget_s"],
+                gap["stage_s"],
             )
 
     def test_case_resampling(self):
@@ -161,9 +172,37 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn(f"{META['native']['entries']} Ascend C operations", readme)
         self.assertIn(f"{META['version']} slim image", readme)
 
+    def test_readme_results(self):
+        """Keep both published tables tied to the same fixed-work records."""
+        main = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+        report = (ROOT / "benchmark/README.md").read_text(encoding="utf-8").splitlines()
+        names = {
+            "opendde_v2": "OpenDDE v2",
+            "protenix2": "Protenix v2",
+            "mol1": "Mol-1",
+        }
+        for row in analyze.summary(*analyze.panel()):
+            model = row["model"]
+            name = names[model]
+            times = row["mean_seconds"]
+            order = (analyze.GPU, analyze.RAW, analyze.FAST)
+            seconds = " | ".join(f"{times[method]:.2f}" for method in order)
+            budget = f"{analyze.PASSES[model]} / {META['benchmark']['steps']}"
+            speed = f"**{row['speedup_over_raw']:.2f}×**"
+            prefix = f"| {name} | {budget} | {seconds} | {speed} |"
+            self.assertIn(prefix, main)
+            self.assertIn(f"{prefix} {row['throughput_vs_a100']:.1%} |", report)
+            scores = row["mean_dockq"]
+            cells = [
+                f"{scores[route + '_' + metric]:.4f}"
+                for metric in ("top1", "oracle")
+                for route in ("cuda", "framework", "optimized")
+            ]
+            self.assertIn(f"| {name} | " + " | ".join(cells) + " |", report)
+
     def test_profiles(self):
         tasks = analyze.read("profile")
-        self.assertEqual(len(tasks), 199)
+        self.assertEqual(len(tasks), 196)
         for model in analyze.PASSES:
             for phase, pdb in (("trunk_block", "9Z63"), ("diffusion_step", "9P4F")):
                 group = [
@@ -238,23 +277,53 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(a > 0 and b > 0)
             self.assertAlmostEqual(float(r["speedup"]), a / b)
 
+    def test_device_pairs(self):
+        rows = analyze.read("paired")
+        args = analyze.panel()[0], analyze.read("scores"), ablation.switches()
+        checked = paired.verified(rows, *args)
+        self.assertEqual((len(rows), len(checked)), (192, 24))
+        for (name, model), group in checked.items():
+            self.assertEqual([r["first"] for r in group].count("on"), 4)
+            self.assertEqual({r["pdb"] for r in group}, set(analyze.CASES))
+            self.assertIn(model, args[2][name]["models"])
+        summary = list(paired.summary(checked, args[2]))
+        self.assertEqual(
+            (ROOT / "benchmark/paired.md").read_text(encoding="utf-8"),
+            paired.report(summary),
+        )
+        self.assertEqual(sum(r["n"] for r in summary), len(rows))
+        for data in (rows[1:], rows + [rows[0]]):
+            with self.assertRaises(ValueError):
+                paired.verified(data, *args)
+        for field, value in (
+            ("steps", "199"),
+            ("weights_sha256", ""),
+            ("first", "on" if rows[0]["first"] == "off" else "off"),
+            ("on_selected", "-1"),
+            ("off_diffusion_s", "nan"),
+            ("on_cif_match_mask", "32"),
+            ("off_dockq_4", "-1"),
+        ):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                paired.verified([dict(rows[0], **{field: value}), *rows[1:]], *args)
+
     def test_ablations(self):
         records, pairs = analyze.panel()
         specs = ablation.switches()
-        self.assertEqual(len(specs), 49)
+        self.assertEqual(len(specs), 58)
         rows = analyze.read("ablations")
-        self.assertEqual(len(rows), 1000)
+        self.assertEqual(len(rows), 1192)
         checked = ablation.verify(records, pairs, specs, rows)
         summary = list(ablation.summarize(specs, checked))
         cases = list(ablation.per_case(specs, checked))
-        self.assertEqual(len(cases), 1000)
+        self.assertEqual(len(cases), 1192)
         for case in cases:
             self.assertEqual(case["tokens"], analyze.CASES[case["pdb"]])
             self.assertAlmostEqual(case["saved_e2e_s"], case["off_s"] - case["on_s"])
             self.assertFalse(case["stage_faster"] and case["stage_slower"])
             self.assertIn(case["matched_cifs"], range(6))
             self.assertIn(case["matched_candidates"], range(6))
-        self.assertEqual(len(summary), 125)
+        self.assertEqual(len(summary), 149)
         self.assertTrue(all(r["n"] == 8 for r in summary))
         for row in summary:
             self.assertLessEqual(row["stage_faster"] + row["stage_slower"], 8)
@@ -323,7 +392,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_useful_rates(self):
         data = list(rates.results())
-        self.assertEqual(len(data), 132)
+        self.assertEqual(len(data), 174)
         base = {"length": 3, "width": 256, "kernel": "ff_project_residual_norm"}
         self.assertEqual(
             rates.work({**base, "outputs": 2}),
@@ -353,13 +422,49 @@ class ReleaseTests(unittest.TestCase):
     def test_attention_exchange(self):
         table = list(rates.results())
         relevant = [r for r in table if r["min_attention_exchange_bytes"] is not None]
-        self.assertEqual(len(relevant), 40)
-        for r in relevant:
+        self.assertEqual(len(relevant), 64)
+        split = [r for r in relevant if r["kernel"] == counters.SPLIT]
+        self.assertEqual(len(split), 40)
+        for r in split:
             self.assertEqual(r["kernel"], "ff_bias_attention")
             self.assertAlmostEqual(
                 r["matmul_tflops"] / r["min_attention_exchange_TB_per_s"],
                 int(r["width"]) / 2,
             )
+
+    def test_startup_diagnostics(self):
+        records, _ = analyze.panel()
+        rows = analyze.read("startup")
+        data = observe.verified(rows, records)
+        self.assertEqual(len(data), 24)
+        self.assertEqual(len(list(observe.report())), 3)
+        for key, times in data.items():
+            self.assertAlmostEqual(
+                times["duration_s"],
+                times["before_entry_s"]
+                + times["validated_s"]
+                + times["after_result_s"],
+            )
+        for bad in (
+            rows[1:],
+            rows + [rows[0]],
+            [dict(rows[0], after_result_s="0.11"), *rows[1:]],
+        ):
+            with self.assertRaises(ValueError):
+                observe.verified(bad, records)
+
+    def test_process_overhead(self):
+        records, _ = analyze.panel()
+        raw = analyze.read("execution")
+        overhead = analyze.process_overhead(records, raw)
+        self.assertEqual(len(overhead), 24)
+        for key, parts in overhead.items():
+            self.assertAlmostEqual(
+                sum(parts.values()), records[*key, analyze.FAST]["other_s"]
+            )
+        for data in (raw[1:], raw + [raw[0]], [dict(raw[0], installed="0"), *raw[1:]]):
+            with self.assertRaises(ValueError):
+                analyze.process_overhead(records, data)
 
     def test_execution(self):
         rows = analyze.read("execution")
@@ -381,6 +486,131 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(float(row[key]), float(main[stage]))
             self.assertGreater(float(main["e2e_s"]), float(row["validated"]))
             self.assertGreater(int(row["op_project_gate"]), 0)
+            self.assertIn(int(row["retained"]), (0, 1))
+            self.assertEqual(
+                bool(row["op_gate_narrow"]), analyze.CASES[row["pdb"]] >= 288
+            )
+            self.assertEqual(
+                bool(row["op_gate_norm"]), analyze.CASES[row["pdb"]] >= 288
+            )
+        self.assertEqual(sum(bool(row["op_self_attention"]) for row in rows), 7)
+        self.assertEqual(sum(int(row["retained"]) for row in rows), 23)
+
+    def test_pipeline_comparison(self):
+        rows = analyze.read("pipeline")
+        expected = {
+            (k, n, c, "torch.bfloat16")
+            for k in (
+                "ff_gate_project_norm",
+                "ff_gate_project_norm+linear16",
+                counters.PROJECTED,
+            )
+            for n in (483, 748, 911)
+            for c in (256, 320, 512)
+            if (k, n, c) != (counters.PROJECTED, 911, 512)
+        }
+        expected.update(
+            (counters.GATED, n, 768, dtype)
+            for n in analyze.CASES.values()
+            for dtype in ("torch.bfloat16", "torch.float16")
+        )
+        self.assertEqual(len(rows), 42)
+        for r in rows:
+            key = (r["kernel"], int(r["length"]), int(r["width"]), r["dtype"])
+            self.assertIn(key, expected)
+            expected.remove(key)
+            self.assertEqual(r["exact"], "True")
+            self.assertEqual(r["replay"], str(r["kernel"] == counters.GATED))
+            a, b = (float(r[name]) for name in ("separate_us", "fused_us"))
+            self.assertTrue(a > 0 and b > 0)
+            self.assertAlmostEqual(float(r["speedup"]), a / b)
+        self.assertFalse(expected)
+
+    def test_hardware_counters(self):
+        rows = analyze.read("counters")
+        expected = {(k, *shape) for k in counters.KERNELS for shape in counters.plan(k)}
+        self.assertEqual(len(rows), 56)
+        for row in rows:
+            key = (
+                row["kernel"],
+                int(row["length"]),
+                int(row["width"]),
+                int(row["dim"]),
+                row["dtype"],
+                int(row["shared"]),
+            )
+            self.assertIn(key, expected)
+            expected.remove(key)
+            self.assertGreater(float(row["profiled_us"]), 0)
+            for name in (*counters.RATIOS, "aic_l2_hit", "aiv_l2_hit"):
+                self.assertTrue(0 <= float(row[name + "_ratio"]) <= 1)
+        self.assertFalse(expected)
+
+    def test_version_pairs(self):
+        records, pairs = analyze.panel()
+        old = analyze.read("previous")
+        data = compare.checked(records, pairs, old)
+        self.assertEqual(len(data), 24)
+        rows = list(compare.report(data))
+        self.assertEqual(len(rows), 3)
+        for row in rows:
+            metrics = row["metrics"]
+            for metric in ("ready_s", "trunk_s", "e2e_s"):
+                self.assertEqual(metrics[metric]["faster_cases"], 8)
+
+            def saved(k):
+                return metrics[k]["saved_s"]["mean_change"]
+
+            self.assertAlmostEqual(
+                saved("e2e_s"), sum(saved(k) for k in (*compare.FIELDS, "remainder_s"))
+            )
+        for k, v in (
+            ("seed", "102"),
+            ("ready_s", "nan"),
+            ("entry_to_target_s", "1e5"),
+            ("top1", "2"),
+            ("cif_match_mask", "30"),
+            ("ranking_match_mask", "31.7"),
+            ("reference_sha256", "wrong"),
+            ("image_sha256", "wrong"),
+        ):
+            with self.subTest(field=k), self.assertRaises(ValueError):
+                compare.checked(records, pairs, [{**old[0], k: v}, *old[1:]])
+        with self.assertRaises(ValueError):
+            compare.checked(records, pairs, old[1:])
+
+    def test_fused_traffic(self):
+        n, c = 748, 256
+        a = dict(kernel="ff_self_attention", length=n, width=c)
+        self.assertEqual(
+            rates.work(a),
+            (
+                8 * n**2 * c**2 + 4 * n**3 * c,
+                2 * (3 * n * n * c + 4 * c * c + 8 * n * n),
+            ),
+        )
+        self.assertEqual(rates.tile_exchange(a), 8 * n * 8 * n * n)
+        gate = dict(kernel="ff_gated_attention", length=n, width=768)
+        self.assertEqual(
+            rates.work(gate), (4 * 5 * n**2 * 768, 2 * (25 * n * 768 + 16 * n * n))
+        )
+        self.assertEqual(rates.tile_exchange(gate), 8 * 5 * 16 * n * n)
+        for name, extra in [
+            ("ff_gate_project_norm", 0),
+            ("ff_gate_project_norm+linear16", 16),
+        ]:
+            row = dict(a, kernel=name)
+            self.assertEqual(
+                rates.work(row),
+                (
+                    2 * n * n * c * (c + extra),
+                    2 * (5 * n * n * c + c * c + 2 * c + extra * (c + n * n)),
+                ),
+            )
+            self.assertIsNone(rates.tile_exchange(row))
+        for row in ({**a, "length": 911, "width": 512}, {**gate, "width": 384}):
+            with self.assertRaises(ValueError):
+                rates.work(row)
 
     def test_invalid_panel(self):
         runs = analyze.read("runs")

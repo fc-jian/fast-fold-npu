@@ -15,7 +15,7 @@ from pathlib import Path
 import sys
 from job_input import prepare_input
 
-VERSION = "fast-fold-npu-0.5.0"
+VERSION = "fast-fold-npu-0.6.0-dev3"
 MODELS = {
     "protenix2": "protenix-v2.pt",
     "mol1": "mol-1-base.pt",
@@ -24,6 +24,13 @@ MODELS = {
 
 
 SWITCHES = {
+    "column-loads": "FF_COLUMN_LOADS",
+    "shared-scratch": "FF_SHARED_SCRATCH",
+    "self-attention": "FF_SELF_ATTENTION",
+    "gate-norm": "FF_GATE_NORM",
+    "gate-narrow": "FF_GATE_NARROW",
+    "token-heads": "FF_TOKEN_HEADS",
+    "token-gate": "FF_TOKEN_GATE",
     "output-gap": "FF_OUT_GAP",
     "update-norm": "FF_UPDATE_NORM",
     "split-proj": "FF_DN_SPLIT",
@@ -64,6 +71,8 @@ SWITCHES = {
     "head-layout": "FF_HEAD_LAYOUT",
     "transition-proj": "FF_TRANSITION_PROJ",
     "imports": "FF_IMPORTS",
+    "eager-init": "FF_EAGER_INIT",
+    "capture-cache": "FF_CAPTURE_CACHE",
     "scale-add": "FF_SCALE_ADD",
     "strided-gate": "FF_STRIDED_GATE",
     "condition": "FF_CONDITION",
@@ -256,13 +265,17 @@ def main(argv):
             config += ",garbage_collection_threshold:0.75"
         os.environ.setdefault("PYTORCH_NPU_ALLOC_CONF", config)
     cache_deps = a.engine == "ascend" and os.getenv("FF_IMPORTS", "1") == "1"
+    eager_init = False
     if (
         Path(__file__).parent == Path("/opt/ff")
         and os.getenv("FF_BYTECACHE", "1") == "1"
     ):
         import bytecache
 
-        bytecache.install(dependencies=cache_deps, framework=a.model != "protenix2")
+        eager_init = cache_deps and os.getenv("FF_EAGER_INIT", "1") == "1"
+        bytecache.install(
+            dependencies=cache_deps, framework=a.model != "protenix2", eager=eager_init
+        )
         if cache_deps:
             import gc
 
@@ -292,6 +305,7 @@ def main(argv):
     free, total = torch.npu.mem_get_info()
     target = dict(
         device=torch.npu.get_device_name(),
+        eager_init=eager_init,
         available=free,
         capacity=total,
         torch=torch.__version__,

@@ -72,7 +72,7 @@ def normalizer(module, stats, kernels, *, ordered=False):
         mode == "ascend"
         and kernels
         and gamma is not None
-        and gamma.numel() in (256, 320)
+        and gamma.numel() in (256, 320, 512)
         and not ordered
     ):
         forward.affine = (gamma, beta, module.eps, None)
@@ -319,7 +319,7 @@ def norm_projection(layer, weight, stats, kernels, *, ordered=False):
         stats["pair_layer_norm"] += 1
         return y, projected
 
-    if padded.shape[0] == 16 and c in (256, 320) and not ordered:
+    if padded.shape[0] == 16 and c in (256, 320, 512) and not ordered:
         run.affine = (gamma, beta, layer.eps, padded)
     return run
 
@@ -379,6 +379,11 @@ def attention(m, stats, kernels=None, *, allow_mixed=True):
         and h >= 8
         and os.getenv("FF_BIAS_ATTENTION", "1") == "1"
     )
+    # One block needs a single head's four projections. Pack once when
+    # installing the layer, outside both graph capture and the recycle loop.
+    head_weight = None
+    if mixed and tiled and os.getenv("FF_SELF_ATTENTION", "1") == "1":
+        head_weight = direct.view(4, h, 32, -1).transpose(0, 1).contiguous()
     project_bias = (
         norm_projection(m.layer_norm, bias, stats, kernels) if mixed else None
     )
@@ -479,6 +484,27 @@ def attention(m, stats, kernels=None, *, allow_mixed=True):
                 band = kw.get("_ff_band", 0)
                 if band:
                     stats["ordered_attention_output"] += 1
+                affine = kw.get("_ff_next")
+                if (
+                    affine is not None
+                    and wo.shape[0] == h * d
+                    and h * d in (256, 320, 512)
+                ):
+                    gamma, beta, eps, projection = affine
+                    stats["gate_narrow" if projection is not None else "gate_norm"] += 1
+                    return kernels.gate_project_norm(
+                        out,
+                        g,
+                        wo,
+                        residual,
+                        gamma,
+                        beta,
+                        eps,
+                        projection=projection,
+                        round_sigmoid=round_gate,
+                        transpose=True,
+                        band_rows=band,
+                    )
                 return kernels.gate_project_add(
                     out,
                     g,
@@ -494,6 +520,19 @@ def attention(m, stats, kernels=None, *, allow_mixed=True):
         def padded(part):
             b = part.shape[0]
             if use_mixed:
+                # The full projection must fit alongside the Q/K/V panels.
+                # Use the strip projection on other shapes.
+                width = part.shape[-1]
+                if head_weight is not None and (
+                    p == 768
+                    or (p == 1024 and width <= 320)
+                    or (p == 512 and n >= 448 and width in (256, 512))
+                ):
+                    stats["self_attention"] += 1
+                    out, g = kernels.self_attention(
+                        part, head_weight, pse, stages=stage_count
+                    )
+                    return finish_heads(out, g)
                 stats["project_heads"] += 1
                 stats["bias_attention"] += 1
                 q, k, v, g = kernels.project_heads(
@@ -683,14 +722,20 @@ def transition(m, stats, kernels):
         and os.getenv("FF_PROJECT_DOWN", "1") == "1"
     )
 
-    def forward(x, chunk_size=None, *, _ff_residual=False):
+    def forward(x, chunk_size=None, *, _ff_residual=False, _ff_normalized=None):
         stats["swiglu"] += 1
         prev = x.shape
         x = x.reshape(-1, prev[-1])
         parts = x.split(262144)
 
-        def run(p, destination=None):
-            normed = before(p.to(torch.bfloat16))
+        prepared = (
+            _ff_normalized.reshape_as(x).split(262144)
+            if _ff_normalized is not None
+            else (None,) * len(parts)
+        )
+
+        def run(p, ready, destination=None):
+            normed = ready if ready is not None else before(p.to(torch.bfloat16))
             if dual is not None and len(p) >= 32768 and normed.is_contiguous():
                 stats["project_swiglu"] += 1
                 act = kernels.project_swiglu(normed, dual)
@@ -713,14 +758,17 @@ def transition(m, stats, kernels):
 
         if len(parts) > 1 and stream_output:
             y = tail.new_empty(x.shape)
-            for part, out in zip(parts, y.split(262144), strict=True):
-                run(part, out)
+            for part, ready, out in zip(parts, prepared, y.split(262144), strict=True):
+                run(part, ready, out)
             stats["direct_down"] += 1
             return y.view(prev)
-        return (run(x) if len(parts) == 1 else torch.cat([run(p) for p in parts])).view(
-            prev
-        )
+        if len(parts) == 1:
+            return run(x, prepared[0]).view(prev)
+        return torch.cat(
+            [run(p, r) for p, r in zip(parts, prepared, strict=True)]
+        ).view(prev)
 
+    forward.next_norm = getattr(before, "affine", None)
     return forward
 
 
@@ -827,6 +875,9 @@ def block_residuals(m, stats, kernels, *, order=None):
     norm = rows and os.getenv("FF_RESIDUAL_NORM", "1") == "1"
     narrow = rows and attention_pair and os.getenv("FF_RESIDUAL_BIAS", "1") == "1"
 
+    gate_norm = attention_pair and os.getenv("FF_GATE_NORM", "1") == "1"
+    gate_narrow = attention_pair and os.getenv("FF_GATE_NARROW", "1") == "1"
+
     def eager(z, kw):
         compact = z.shape[-1] in (256, 320)
         incoming = (
@@ -851,8 +902,25 @@ def block_residuals(m, stats, kernels, *, order=None):
         else:
             z, prepared = result, None
         del result
+        ready = None
         if attention_pair:
-            for layer in (m.tri_att_start, m.tri_att_end):
+            # The two tensors accompanying the first residual are already
+            # in the second attention's orientation. The final normalized
+            # output is consumed directly by the pair transition.
+            end_bias = (
+                getattr(m.tri_att_end.forward, "next_bias", None)
+                if gate_narrow and z.shape[0] >= 288
+                else None
+            )
+            transition_norm = (
+                getattr(m.pair_transition.forward, "next_norm", None)
+                if gate_norm and z.shape[0] >= 288
+                else None
+            )
+            for layer, affine in (
+                (m.tri_att_start, end_bias),
+                (m.tri_att_end, transition_norm),
+            ):
                 band = 0 if z.shape[-1] <= 384 or z.shape[0] % 4 == 0 else None
                 if (
                     band is None
@@ -866,15 +934,25 @@ def block_residuals(m, stats, kernels, *, order=None):
                     and z.shape[0] >= 128
                     and band is not None
                 ):
-                    z = layer(
+                    result = layer(
                         z,
                         mask=None,
                         chunk_size=kw.get("chunk_size"),
                         _ff_residual=True,
                         _ff_band=band,
                         _ff_prepared=prepared,
+                        _ff_next=affine,
                     )
                     prepared = None
+                    if isinstance(result, tuple):
+                        z = result[0]
+                        if len(result) == 3:
+                            prepared = result[1:]
+                        else:
+                            ready = result[1]
+                    else:
+                        z = result
+                    del result
                     continue
                 update = layer(
                     z, mask=None, chunk_size=kw.get("chunk_size"), _ff_prepared=prepared
@@ -883,10 +961,12 @@ def block_residuals(m, stats, kernels, *, order=None):
                 z = kernels.add_transpose(z, update.contiguous())
                 stats["add_transpose"] += 1
                 del update
-        z = m.pair_transition(
-            z, chunk_size=kw.get("pair_transition_chunk_size"), _ff_residual=True
+        return m.pair_transition(
+            z,
+            chunk_size=kw.get("pair_transition_chunk_size"),
+            _ff_residual=True,
+            **({"_ff_normalized": ready} if ready is not None else {}),
         )
-        return z
 
     def forward(s, z, pair_mask=None, *args, **kw):
         nonlocal check
@@ -938,7 +1018,11 @@ def accelerate(model, record):
     if os.getenv("FF_NATIVE_LIB"):
         from native_ops import Kernels
 
-        kernels = Kernels(os.environ["FF_NATIVE_LIB"])
+        kernels = Kernels(
+            os.environ["FF_NATIVE_LIB"],
+            column_loads=os.getenv("FF_COLUMN_LOADS", "1") == "1",
+            shared_scratch=os.getenv("FF_SHARED_SCRATCH", "1") == "1",
+        )
     record["pair_path"] = dict(
         kernels=bool(kernels),
         infer=os.getenv("FF_INFER_FA") == "1",

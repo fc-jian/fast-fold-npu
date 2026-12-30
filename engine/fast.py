@@ -260,8 +260,27 @@ def wrap_denoiser(net, record, amp=True):
                 static = dict(kw, x_noisy=sx, t_hat_noise_level=st)
                 g = torch.npu.NPUGraph()
                 torch.npu.synchronize()
-                with torch.npu.graph(g):
-                    result = original(**static)
+                # torch.npu.graph() releases every unused allocator segment.
+                # The explicit single-stream API lets us retain the cache
+                # after warmup on bounded shapes with enough free memory.
+                keep = (
+                    os.getenv("FF_CAPTURE_CACHE", "1") == "1"
+                    and record["tokens"] <= 1024
+                    and x.numel() <= 5 * 20000 * 3
+                    and torch.npu.mem_get_info()[0] >= 12 * 2**30
+                )
+                if keep:
+                    stream = torch.npu.Stream()
+                    with torch.npu.stream(stream):
+                        g.capture_begin(capture_error_mode="global")
+                        try:
+                            result = original(**static)
+                        finally:
+                            g.capture_end()
+                    stats["retained"] = stats.get("retained", 0) + 1
+                else:
+                    with torch.npu.graph(g):
+                        result = original(**static)
                 graphs[key] = (sx, st, g, result)
                 stats["captures"] += 1
             sx, st, g, result = graphs[key]

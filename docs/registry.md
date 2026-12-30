@@ -1,6 +1,13 @@
 # Fast Fold NPU v0.5.0 on GHCR
 
-The [public package](https://github.com/users/fc-jian/packages/container/package/fast-fold-npu) holds two artifacts. The runnable tag contains one ARM64 SIF, including the full chemical component dictionary and the compiled Ascend operators. It requires a Linux ARM64 host with the Ascend driver, CANN 9.0.1 and Apptainer. The [build guide](build.md) describes the tested environment. Weights are [installed separately](weights.md).
+This guide applies only to **v0.5.0**. The current branch has a different image checksum, native ABI and operator selection. To reproduce this branch, use its [build instructions](build.md). For the stable package, switch to a separate checkout first.
+
+```bash
+git clone --branch v0.5.0 --recurse-submodules https://github.com/fc-jian/fast-fold-npu.git fast-fold-stable
+cd fast-fold-stable
+```
+
+The [public package](https://github.com/users/fc-jian/packages/container/package/fast-fold-npu) holds two artifacts. The runnable tag contains one ARM64 SIF, including the full chemical component dictionary and the compiled Ascend operators. It requires a Linux ARM64 host with the Ascend driver, CANN 9.0.1 and Apptainer. The [v0.5.0 build guide](https://github.com/fc-jian/fast-fold-npu/blob/v0.5.0/docs/build.md) describes the tested environment. Weights are [installed separately](weights.md).
 
 ## Fetch the measured image
 
@@ -14,7 +21,7 @@ apptainer pull "$FFN_IMAGE" oras://ghcr.io/fc-jian/fast-fold-npu:v0.5.0
 python3 -B tools/ffn.py info
 ```
 
-If the destination already exists, check its digest before reusing it. Stop on a failed check. Use a fresh destination for a new copy. Compare the version, native ABI and operator count to [release metadata](../release.json). Before inference, run the [single-device test](../README.md#run-a-prediction) with an authorized checkpoint.
+If the destination already exists, check its digest before reusing it. Stop on a failed check. Use a fresh destination for a new copy. Compare the version, native ABI and operator count to [stable metadata](https://github.com/fc-jian/fast-fold-npu/blob/main/release.json). Before inference, run the [single-device test](https://github.com/fc-jian/fast-fold-npu/blob/main/README.md#run-a-prediction) with an authorized checkpoint.
 
 | Object | SHA-256 |
 |---|---|
@@ -27,7 +34,7 @@ An OCI manifest describes the layer, its type, the associated Git commit and oth
 
 ## Mounting the SIF
 
-The measured image retains owner-only access on some files, including the Python entry point. The tested unprivileged Apptainer 1.6.1 uses `squashfuse_ll` with user and group mapping. Both the default mode on that installation and the explicit user-namespace mode passed the same `info` check. On sites that mount SquashFS with unmapped root ownership, the default mode can give a permission error. When the host allows unprivileged user namespaces and has a compatible SquashFUSE installation, try the following and keep the variable set for all runs.
+The v0.5.0 image retains owner-only access on some files, including the Python entry point. The tested unprivileged Apptainer 1.6.1 uses `squashfuse_ll` with user and group mapping. Both the default mode on that installation and the explicit user-namespace mode passed the same `info` check. On sites that mount SquashFS with unmapped root ownership, the default mode can give a permission error. When the host allows unprivileged user namespaces and has a compatible SquashFUSE installation, try the following and keep the variable set for all runs.
 
 ```bash
 export APPTAINER_USERNS=1
@@ -38,7 +45,7 @@ For sites without that support, [build locally](build.md) with a readable runtim
 
 ## Runtime sources
 
-The optional archive includes 44 openEuler source RPMs for the system packages, nine AlmaLinux source RPMs identified from the RDKit wheel and six Python source distributions. See the [checksums and upstream URLs](runtime/sources.tsv), [system package inventory](runtime/openEuler.tsv) and [Python distribution metadata](runtime/python.tsv). The Python list includes vendored packages. [build/requirements.txt](../build/requirements.txt) lists the environment used for the build. Kalign's Debian source is already in the SIF under `/usr/share/doc/kalign`.
+The inventories below describe the stable package. The optional archive includes 44 openEuler source RPMs for the system packages, nine AlmaLinux source RPMs identified from the RDKit wheel and six Python source distributions. See the [checksums and upstream URLs](runtime/sources.tsv), [system package inventory](runtime/openEuler.tsv) and [Python distribution metadata](runtime/python.tsv). The Python list includes vendored packages. [build/requirements.txt](../build/requirements.txt) lists the environment used for the build. Kalign's Debian source is already in the SIF under `/usr/share/doc/kalign`.
 
 With the [ORAS CLI](https://oras.land/docs/commands/oras_pull/) installed, fetch and check the separate archive using the following commands.
 

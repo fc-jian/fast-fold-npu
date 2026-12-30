@@ -10,6 +10,28 @@ import tempfile
 
 SITE = Path("usr/lib/python3.11/site-packages")
 DEV = {"torch", "torch_npu"}
+# These top-level distributions are used by plotting and interactive
+# notebook frontends. The image provides only the non-interactive CLI.
+# Keep the build environment intact and filter just its runtime copy.
+FRONTENDS = frozenset(
+    """
+    matplotlib mpl_toolkits contourpy cycler fonttools kiwisolver pyparsing
+    ipdb ipython ipython_pygments_lexers ipywidgets jupyterlab_widgets
+    widgetsnbextension matplotlib_inline traitlets comm jedi parso
+    pexpect ptyprocess prompt_toolkit wcwidth stack_data pure_eval py3dmol
+    """.split()
+)
+
+
+def frontend(name):
+    # dist-info names in the locked environment use normalized names and
+    # a dash before the version. Never filter by a path substring.
+    key = name.lower()
+    if key.endswith(".dist-info"):
+        key = key.removesuffix(".dist-info").rsplit("-", 1)[0]
+    return key.removesuffix(".py") in FRONTENDS
+
+
 TEST_PKGS = {
     "scipy",
     "pandas",
@@ -17,33 +39,26 @@ TEST_PKGS = {
     "numpy",
     "sklearn",
     "networkx",
-    "matplotlib",
     "pdbeccdutils",
-    "fontTools",
     "PIL",
     "mpmath",
     "joblib",
     "yaml",
     "dateutil",
-    "contourpy",
     "jinja2",
     "pygments",
     "setuptools",
     "packaging",
 }
 DEBUG_PKGS = {
-    "fontTools",
     "zstandard",
-    "kiwisolver",
     "biotite",
     "scipy",
     "pandas",
     "numpy",
     "sklearn",
-    "matplotlib",
     "gemmi",
     "biotraj",
-    "contourpy",
     "Bio",
     "PIL",
     "pydantic_core",
@@ -85,6 +100,8 @@ def removal(rel):
 def exclude(source, patterns):
     def skip(directory, names):
         drop = patterns(directory, names)
+        if Path(directory) == source:
+            drop.update(name for name in names if frontend(name))
         for name in names:
             file = Path(directory) / name
             if (

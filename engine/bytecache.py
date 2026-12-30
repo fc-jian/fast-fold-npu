@@ -20,9 +20,12 @@ class IndexedSource(machinery.SourceFileLoader):
 
 
 class Finder:
-    def __init__(self, directory, dependencies, framework):
+    def __init__(self, directory, dependencies, framework, eager=False):
         with (directory / "modules.idx").open("rb") as f:
             magic, self.index = marshal.load(f)
+        if dependencies and eager:
+            with (directory / "eager.idx").open("rb") as f:
+                self.index.update(marshal.load(f))
         # Keep the two runner packages isolated. The alternate runner lives
         # on a higher priority path and has ordinary checked source imports.
         self.index = {
@@ -45,15 +48,18 @@ class Finder:
         return util.spec_from_file_location(fullname, source, loader=loader)
 
 
-def install(*, dependencies, framework):
+def install(*, dependencies, framework, eager=False):
     if dependencies or framework:
-        finder = Finder(Path("/opt/ff"), dependencies, framework)
+        finder = Finder(Path("/opt/ff"), dependencies, framework, eager)
         sys.meta_path.insert(sys.meta_path.index(machinery.PathFinder), finder)
 
 
-def build(root, *, slim=False):
+def build(root, *, slim=False, eager=False):
     app = root / "opt/ff"
     index = {}
+    overrides = {}
+    if eager:
+        from eager import SOURCES, eager_code
     with (app / "modules.bin").open("xb") as stream:
         # Cover the largest cold-import families, leaving optional code
         # and extension modules to the ordinary file loader.
@@ -154,6 +160,16 @@ def build(root, *, slim=False):
                 start = stream.tell()
                 marshal.dump(code, stream)
                 index[key] = directory, source, start, stream.tell()
+                if eager and key in SOURCES:
+                    alt = eager_code(key, path.read_bytes(), source)
+                    start = stream.tell()
+                    marshal.dump(alt, stream)
+                    overrides[key] = directory, source, start, stream.tell()
+    if eager:
+        if overrides.keys() != SOURCES.keys():
+            raise ValueError("Incomplete eager import index")
+        with (app / "eager.idx").open("xb") as f:
+            marshal.dump(overrides, f)
     with (app / "modules.idx").open("xb") as f:
         marshal.dump((util.MAGIC_NUMBER, index), f)
     print("Indexed", len(index), "pure Python modules", flush=True)
@@ -165,5 +181,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
     parser.add_argument("--slim", action="store_true")
+    parser.add_argument("--eager", action="store_true")
     args = parser.parse_args()
-    build(args.root, slim=args.slim)
+    build(args.root, slim=args.slim, eager=args.eager)

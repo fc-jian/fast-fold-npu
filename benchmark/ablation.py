@@ -182,6 +182,11 @@ def summarize(specs, checked):
             )
 
 
+def signed(value, places=3):
+    """Show direction only when it survives rounding in the report."""
+    return f"{value:+.{places}f}" if round(value, places) else f"{0:.{places}f}"
+
+
 def report(specs, results):
     """Build the checked-in table. Include regressions and shape-dependent paths."""
     lines = [
@@ -254,9 +259,12 @@ def report(specs, results):
                 continue
             stage = specs[r["disabled"]]["stage"]
             lines.append(
-                f"| `{r['disabled']}` | {stage} | {r['saved_e2e_s']:+.2f} | {r['speedup']:.3f}× | {r['saved_' + r['stage']]:+.2f} | {r['stage_faster']} / {r['stage_slower']} | {r['matched_candidates']} / {r['matched_cifs']} | {r['delta_top1']:+.4f} | {r['delta_oracle']:+.4f} | {r['top1_losses'] or '—'} | {r['oracle_losses'] or '—'} |".replace(
-                    "-0.0000 |", "0.0000 |"
-                ).replace("+0.0000 |", "0.0000 |")
+                f"| `{r['disabled']}` | {stage} | {signed(r['saved_e2e_s'], 2)} | "
+                f"{r['speedup']:.3f}× | {signed(r['saved_' + r['stage']], 2)} | "
+                f"{r['stage_faster']} / {r['stage_slower']} | "
+                f"{r['matched_candidates']} / {r['matched_cifs']} | "
+                f"{signed(r['delta_top1'], 4)} | {signed(r['delta_oracle'], 4)} | "
+                f"{r['top1_losses'] or '—'} | {r['oracle_losses'] or '—'} |"
             )
         lines.append("")
     return "\n".join(lines)

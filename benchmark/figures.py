@@ -165,7 +165,7 @@ def times_plot(out, data):
     fig.text(
         0.069,
         0.042,
-        "One process per point. Speedup uses total times. A100 and Raw are fixed controls. Optimized runs use the 0.5.0 slim image. Time axes are linear.",
+        "One process per point. Speedup uses total times. Both 910c paths use the 0.6.0-dev3 slim image. All time axes are linear.",
         fontsize=8.35,
         color=MUTED,
     )

@@ -4,7 +4,7 @@
 
 Use the [panel](README.md#inputs-and-methods) to identify the eight public structures. The original requests, cropped coordinates, alignments, outputs and weights are external. Matching a PDB identifier alone is insufficient to reproduce a crop or an alignment. Check the request and reference SHA-256 values against [runs.csv](data/runs.csv). Use the same request for all methods. For a new public study, record your own case definitions, crops and digests.
 
-Review the [model terms](../docs/weights.md), configure one visible device and verify the image before timing. The optimized measurements use the exact SIF named by [release.json](../release.json). The historical Raw control has its own digest. To compare framework and optimized execution inside a new build, measure both again and record the new digest.
+Review the [model terms](../docs/weights.md), configure one visible device and verify the image before timing. Both 910c methods use the exact SIF named by [release.json](../release.json). For a new build, measure both methods again and record the new digest.
 
 ## One NPU run
 
@@ -65,3 +65,33 @@ PY
 ```
 
 Recompute elapsed time saved as disabled minus enabled. Compute both DockQ changes as enabled minus disabled. The published comparison uses the first measured all-on run for these differences. Two additional runs provide context for timing variability. They are separate observations at the same seed.
+
+## Repeat both sides on one device
+
+For the [nine new switches](paired.py), repeat both runs within a single allocation on the same physical device. Launch a fresh process into a fresh output directory for each side. Keep the same seed, five samples, pass count, step count, chunk, image, input and weights. Use `paired.order` to select the first side for each case.
+
+```bash
+PYTHONPATH=benchmark python3 -B -c "from paired import order; print(order('self-attention', 'protenix2', '9HO4'))"
+```
+
+`on` means all options enabled. `off` disables only the named switch. Confirm that the first process exited before the second started. Verify physical device identity, launch receipts and both results before counting the pair. If one side fails, keep the failure log and rerun both sides in the same order. Keep the first complete pair. Measure each process from launch through exit. Exclude the time between them.
+
+In [paired.csv](data/paired.csv), each side has a five-bit CIF mask relative to the **primary all-on** run at that sample index. Calculate the two masks separately using the same procedure as above. Timing differences use only the two fresh runs in that pair. The [analysis](paired.py) checks the complete set, order, common digests, timing consistency, candidate selection and score ranges. It cannot recover device identifiers or original files from the anonymous table.
+
+## Time the process boundary
+
+The [observer](observe.py) timestamps a separate set of optimized runs. It runs the real Apptainer executable on the host, forwards output and records the first flushed `RESULT` line and process exit. From the project root on Linux, set up an observer for one fresh run using the same options as above.
+
+```bash
+observer_dir=$(mktemp -d)
+install -m 700 benchmark/observe.py "$observer_dir/observe"
+FFN_REAL_RUNTIME="${APPTAINER:-apptainer}" APPTAINER="$observer_dir/observe" \
+  python3 -B tools/ffn.py run --model opendde_v2 --engine ascend \
+  --input "$REQUEST" --out "$RUN/observed" --tokens 483 \
+  --min-cycle 10 --max-cycle 10 --steps 200 \
+  --seeds 101 --samples 5 --batch 5 --chunk 1024
+```
+
+The `PROCESS_TIMES` line reports seconds elapsed inside the observer. The launcher’s normal timer also covers the observer process itself. Keep both out of the main comparison. Check `validated_s` against `stage_s.validated` and copy `stage_s.ready` into `ready_s`. Join them to the corresponding input and runtime identities from the launch record and result. Run `python3 -B benchmark/observe.py` without arguments to check the [archived observations](data/startup.csv).
+
+The estimate `before_entry_s` subtracts the SIF’s reported time through validation from the time to receipt of `RESULT`. It includes the final write of `result.json` and delivery of that line to the observer. `after_result_s` runs from receipt until stdout closes and the command returns. It includes runtime and container cleanup. These are host measurements. They cannot isolate driver costs.

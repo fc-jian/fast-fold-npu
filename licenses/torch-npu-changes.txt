@@ -1,0 +1,10 @@
+Fast Fold NPU runtime modifications
+
+The packaged torch_npu 2.7.1.post4 sources and original bytecode index are
+retained. For single-device optimized inference Fast Fold NPU compiles
+alternate import bytecode for torch_npu, torch_npu.utils, torch_npu.npu
+and torch_npu.distributed. It skips training and compiler registrations
+and loads two backward helpers on demand. See build/eager.py in the
+corresponding Fast Fold NPU source tree. Use --disable eager-init to
+select the original initialization code. The torch_npu license and
+copyright notices remain with the installed distribution.

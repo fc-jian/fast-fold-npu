@@ -4,17 +4,17 @@ All-atom structure prediction on Ascend 910C with **OpenDDE v2**, **Protenix v2*
 
 [Run a prediction](#run-a-prediction) · [All-atom input and A3M](docs/inputs.md) · [Weights](docs/weights.md) · [Build](docs/build.md) · [Benchmark](benchmark/README.md) · [Agent guide](AGENTS.md)
 
-The [fast-fold-ascend-ops](third_party/fast-fold-ascend-ops) submodule supplies 29 Ascend C operations and their Python bindings. This repository handles model adapters, input validation, inference and SIF packaging. Clone with `--recurse-submodules` or run `git submodule update --init --recursive` after cloning. The SIF includes the compiled library.
+The [fast-fold-ascend-ops](third_party/fast-fold-ascend-ops) submodule supplies 32 Ascend C operations and their Python bindings. This repository handles model adapters, input validation, inference and SIF packaging. Clone with `--recurse-submodules` or run `git submodule update --init --recursive` after cloning. The SIF includes the compiled library.
 
 ## Performance at fixed inference settings
 
-The [0.5.0 slim image](benchmark/README.md#inputs-and-methods) ran the same **eight length-spaced antibody–antigen inputs** as the two controls. Each point reports the elapsed time for one complete process, including startup, loading and all five outputs. Each run used **one seed (101), five samples and 200 diffusion steps**. OpenDDE v2 and Protenix v2 used 10 trunk passes. Mol-1 used 20. Counts include the first pass.
+Both 910c methods ran in the [0.6.0-dev3 slim image](benchmark/README.md#inputs-and-methods). All three methods used **the same eight length-spaced antibody–antigen inputs**. Each point reports the elapsed time for one complete process, including startup, loading and all five outputs. Each run used **one seed (101), five samples and 200 diffusion steps**. OpenDDE v2 and Protenix v2 used 10 trunk passes. Mol-1 used 20. Counts include the first pass.
 
 | Mean seconds per input ↓ | Passes / steps | colabfold-cuda on A100 | Raw on 910c | fast-fold-npu on 910c | Speedup over Raw |
 |---|---:|---:|---:|---:|---:|
-| OpenDDE v2 | 10 / 200 | 37.19 | 300.68 | 69.01 | **4.36×** |
-| Protenix v2 | 10 / 200 | 17.72 | 212.55 | 41.34 | **5.14×** |
-| Mol-1 | 20 / 200 | 48.55 | 362.59 | 75.81 | **4.78×** |
+| OpenDDE v2 | 10 / 200 | 37.19 | 299.89 | 64.95 | **4.62×** |
+| Protenix v2 | 10 / 200 | 17.72 | 209.93 | 39.18 | **5.36×** |
+| Mol-1 | 20 / 200 | 48.55 | 358.67 | 72.58 | **4.94×** |
 
 ![End-to-end time in seconds on linear axes for 236–911 tokens. The optimized 910c path is faster than Raw on all three models. A100 remains faster overall.](benchmark/figures/time.png)
 
@@ -37,21 +37,21 @@ The [A100 comparison](benchmark/README.md#paired-dockq) uses a separate implemen
 Use a Linux ARM64 host with Apptainer, the Ascend driver, CANN 9.0.1 and one allocated NPU. The launcher needs Python 3.11 or later. A device-free input check works immediately after cloning.
 
 ```bash
+git clone --branch perf/attention-fusion --recurse-submodules https://github.com/fc-jian/fast-fold-npu.git
+cd fast-fold-npu
 python3 -B tools/ffn.py check --input examples/complex.json
 python3 -B -m unittest discover -s tests -q
 ```
 
-Pull the [public v0.5.0 SIF](docs/registry.md) from GitHub Container Registry. The **451.10 MiB** image includes the complete chemical dictionary. Run the following from the repository root on a fresh installation. Check that the [SHA-256](image.sha256) passes before use.
+This branch uses a **438.29 MiB** development SIF with the full chemical dictionary and native ABI 23. [Build the image on ARM64](docs/build.md) from a recursive checkout of this branch. The build guide sets `WORK` and creates `$WORK/package`. Verify a local build using the checksum it generated. The [repository checksum](image.sha256) identifies the measured copy.
 
 ```bash
-export FFN_IMAGE="${XDG_CACHE_HOME:-$HOME/.cache}/fast-fold-npu/fast-fold-npu-0.5.0-aarch64-lean-zstd.sif"
-mkdir -p "$(dirname "$FFN_IMAGE")"
-apptainer pull "$FFN_IMAGE" oras://ghcr.io/fc-jian/fast-fold-npu:v0.5.0
-(cd "$(dirname "$FFN_IMAGE")" && sha256sum --check -) < image.sha256
+export FFN_IMAGE="$WORK/package/fast-fold-npu-0.6.0-dev3-aarch64-lean-zstd.sif"
+(cd "$WORK/package" && sha256sum --check image.sha256)
 python3 -B tools/ffn.py info
 ```
 
-See [mounting the SIF](docs/registry.md#mounting-the-sif) if your host requires user namespaces. To compile your own image, follow the [ARM64 build guide](docs/build.md) and verify it against the checksum from that build.
+For a ready-made image, use the [public v0.5.0 SIF on GitHub Container Registry](docs/registry.md) in a separate checkout with its matching launcher. That version has its own [measurements and checksums](https://github.com/fc-jian/fast-fold-npu/tree/main).
 
 Review the [model terms and checkpoint guide](docs/weights.md). The installer verifies each original checkpoint and keeps it unchanged. The runtime packs weights in memory. This example uses a fresh output directory.
 
@@ -73,8 +73,9 @@ Change `--model` to `protenix2` or `mol1` with the corresponding authorized file
 ## What runs on the NPU
 
 - [Grouped parameter transfer](engine/weights.py) loads the framework tensors with strict shape and key checks.
-- [Pair operations](engine/pair.py) fuse normalization with bias projection, generate head-major tensors, run shared-bias attention and combine output gating with projection and residual addition. [MSA](engine/msa.py) and [template](engine/template.py) adapters reuse invariant work.
-- [Diffusion](engine/diffusion_ops.py) uses per-request caches, grouped conditioning, packed atom windows and graph replay. The [precision policy](docs/precision.md) keeps coordinate updates in FP32 and uses selective FP16 for Protenix v2.
+- [Pair operations](engine/pair.py) fuse normalization with bias projection, reuse projected attention heads in L1 and combine output gating with projection, residual addition and normalization. The [device profiles](benchmark/profiles.md) show which shapes benefit. [MSA](engine/msa.py) and [template](engine/template.py) adapters reuse invariant work.
+- [Diffusion](engine/diffusion_ops.py) uses per-request caches, grouped conditioning, packed atom windows, gated attention and graph replay. The [precision policy](docs/precision.md) keeps coordinate updates in FP32 and uses selective FP16 for Protenix v2.
+- [Startup](build/eager.py) defers training and compiler imports for single-device inference. The [lean runtime](build/lean.py) omits notebook and plotting packages.
 - [Input preparation](engine/job_input.py) selects the full chemical dictionary when needed. The [launcher](tools/ffn.py) verifies candidate files and sampling work.
 
 ## Credits and license

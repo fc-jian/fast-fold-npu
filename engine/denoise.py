@@ -110,13 +110,12 @@ def install_layer(m, record, dtype, v2, kernels, allow_mixed):
         and d == 48
         and os.getenv("FF_DN_LAYOUT", "1") == "1"
     )
-    head_store = (
-        long_layout
-        and kernels is not None
-        and h % 4 == 0
-        and h <= 64
-        and os.getenv("FF_DN_HEADS", "1") == "1"
-    )
+    head_layout = kernels is not None and h % 4 == 0 and h <= 64
+    head_store = long_layout and head_layout and os.getenv("FF_DN_HEADS", "1") == "1"
+    token_heads = token_fa and head_layout and os.getenv("FF_TOKEN_HEADS", "1") == "1"
+    tiled = os.getenv("FF_ATTN_TILES", "1") == "1"
+    token_gate = tiled and os.getenv("FF_TOKEN_GATE", "1") == "1"
+    stage_count = None if os.getenv("FF_ATTN_PIPELINE", "1") == "1" else 3
     plans = {}
     state = {}
     check = os.getenv("FF_CHECK_DN") == "1"
@@ -157,6 +156,7 @@ def install_layer(m, record, dtype, v2, kernels, allow_mixed):
         first = key not in plans
         parts = None
         direct = False
+        gated = None
         if m.cross_attention_mode:
             q, g = qg(q_x).chunk(2, dim=-1)
             kv_both = kv(kv_x)
@@ -184,6 +184,11 @@ def install_layer(m, record, dtype, v2, kernels, allow_mixed):
                         padded=n + (-n) % 128,
                     )
                     q, k, v, g = parts.unbind(0)
+                elif mixed and token_heads and strided:
+                    direct = True
+                    q, k, v, g = parts = kernels.project_split(
+                        q_x.to(dtype), matrix, initial, head_dim=d, fp16_group=2
+                    )
                 elif mixed:
                     parts = kernels.project_split(
                         q_x.to(dtype), matrix, initial, fp16_group=2
@@ -232,19 +237,37 @@ def install_layer(m, record, dtype, v2, kernels, allow_mixed):
             plans[key] = True
             if first:
                 record["projected"]["token_attention"] += 1
-            if parts is None:
-                k, v = kv_both.view(b, n, 2, h, d).unbind(2)
+            bias = state["attn_bias"]
+            if direct:
+                if first:
+                    record["projected"]["token_heads"] += 1
+                p = bias.shape[-1]
+                # A 64-row tile overlaps gating with the next softmax.
+                # At smaller row counts a separate gate replays faster.
+                if token_gate and p <= 512:
+                    gated = kernels.gated_attention(
+                        q, k, v, bias, g, stages=stage_count
+                    ).view(b, n, h * d)
+                    if first:
+                        record["projected"]["token_gate"] += 1
+                else:
+                    att = kernels.bias_attention(
+                        q, k, v, bias, stages=stage_count, tiled=tiled
+                    )
             else:
-                k, v = k.view(b, n, h, d), v.view(b, n, h, d)
-            att = kernels.bias_attention(
-                query.contiguous(),
-                k.contiguous(),
-                v.half().contiguous(),
-                state["attn_bias"],
-                layout="BSND",
-                stages=None if os.getenv("FF_ATTN_PIPELINE", "1") == "1" else 3,
-                tiled=os.getenv("FF_ATTN_TILES", "1") == "1",
-            ).view(b, n, h * d)
+                if parts is None:
+                    k, v = kv_both.view(b, n, 2, h, d).unbind(2)
+                else:
+                    k, v = k.view(b, n, h, d), v.view(b, n, h, d)
+                att = kernels.bias_attention(
+                    query.contiguous(),
+                    k.contiguous(),
+                    v.half().contiguous(),
+                    bias,
+                    layout="BSND",
+                    stages=stage_count,
+                    tiled=tiled,
+                ).view(b, n, h * d)
         elif direct:
             plans[key] = True
             if first:
@@ -293,24 +316,27 @@ def install_layer(m, record, dtype, v2, kernels, allow_mixed):
             else:
                 k, v = k.view(b, n, h, d), v.view(b, n, h, d)
             att = fused(query, k, v, h, d, state["attn_bias"], v2).reshape(b, n, h * d)
-        if direct:
-            gated = kernels.gate_heads(att, g, n, round_sigmoid=True).view(b, n, h * d)
-        elif (
-            strided
-            and 0 < h * d <= 6144
-            and h * d % 16 == 0
-            and att.stride(1) == h * d
-            and att.stride(-1) == 1
-            and g.stride(2) == 1
-            and g.stride(0) == n * g.stride(1)
-            and b * att.stride(0) < 2**32
-            and b * n * g.stride(1) < 2**32
-        ):
-            gated = kernels.strided_gate(att, g)
-            if first:
-                record["projected"]["strided"] += 1
-        else:
-            gated = att * g.sigmoid()
+        if gated is None:
+            if direct:
+                gated = kernels.gate_heads(att, g, n, round_sigmoid=True).view(
+                    b, n, h * d
+                )
+            elif (
+                strided
+                and 0 < h * d <= 6144
+                and h * d % 16 == 0
+                and att.stride(1) == h * d
+                and att.stride(-1) == 1
+                and g.stride(2) == 1
+                and g.stride(0) == n * g.stride(1)
+                and b * att.stride(0) < 2**32
+                and b * n * g.stride(1) < 2**32
+            ):
+                gated = kernels.strided_gate(att, g)
+                if first:
+                    record["projected"]["strided"] += 1
+            else:
+                gated = att * g.sigmoid()
         output = out_proj(gated)
         if dtype == torch.float16 and not _ff_narrow:
             # Maintain the FP32 residual stream outside this sublayer.
@@ -374,7 +400,11 @@ def install(net, record, dtype=torch.bfloat16, *, allow_mixed=True):
     if os.getenv("FF_NATIVE_LIB"):
         from native_ops import Kernels
 
-        kernels = Kernels(os.environ["FF_NATIVE_LIB"])
+        kernels = Kernels(
+            os.environ["FF_NATIVE_LIB"],
+            column_loads=os.getenv("FF_COLUMN_LOADS", "1") == "1",
+            shared_scratch=os.getenv("FF_SHARED_SCRATCH", "1") == "1",
+        )
     record["projected"] = dict(
         token=0,
         atom=0,
@@ -386,6 +416,8 @@ def install(net, record, dtype=torch.bfloat16, *, allow_mixed=True):
         head_store=0,
         split=0,
         token_attention=0,
+        token_heads=0,
+        token_gate=0,
     )
     clear = []
     for m in net.modules():

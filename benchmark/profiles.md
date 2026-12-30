@@ -1,25 +1,111 @@
-# Device tasks and fused operators
+# Device tasks and attention exchange
 
 ## Measured model paths
 
-The [task table](data/profile.csv) covers six instrumented windows in the measured SIF, on one Ascend910_9382. Each trunk window covers Pairformer blocks 6–9 of the first pass at 748 tokens (9Z63). Each diffusion window covers denoiser calls 6–9 at 483 tokens (9P4F). Sampling is identical to the [main panel](README.md). All windows include four units. Each row aggregates every exported task of one operation type.
+We profiled the [same image and sampling plan](README.md#inputs-and-methods) in six independent runs. For the trunk we sampled Pairformer blocks 6–9 in the first pass on 9Z63 (748 tokens). For diffusion we sampled calls 6–9 on 9P4F (483 tokens). The [196 operation groups](data/profile.csv) include every device task exported for those windows. Each row below gives the mean sum of task durations per block or step. Durations can overlap. These instrumented runs are excluded from the runtime plots.
 
-| Window | Model | Sum of task times per unit | Largest task group | Share of time |
-|---|---|---:|---|---:|
-| Trunk block | OpenDDE v2 | 96.01 ms | `ff_bias_attention` | 33.7% |
-| Trunk block | Protenix v2 | 38.96 ms | `ff_bias_attention` | 42.0% |
-| Trunk block | Mol-1 | 56.39 ms | `ff_bias_attention` | 36.1% |
-| Diffusion step | OpenDDE v2 | 23.66 ms | `FlashAttentionScore` | 44.3% |
-| Diffusion step | Protenix v2 | 12.86 ms | `MatMulV2` | 17.1% |
-| Diffusion step | Mol-1 | 12.53 ms | `ff_bias_attention` | 17.7% |
+| Window | Model | Total | Largest group | Second | Third |
+|---|---|---:|---|---|---|
+| Trunk block | OpenDDE v2 | 90.12 ms | `ff_self_attention` 44.0% | `ff_project_gate` 10.3% | `ff_project_swiglu` 9.7% |
+| Trunk block | Protenix v2 | 36.78 ms | `ff_self_attention` 47.0% | `ff_project_gate` 8.3% | `ff_gate_project_norm` 7.3% |
+| Trunk block | Mol-1 | 52.67 ms | `ff_self_attention` 44.5% | `ff_project_gate` 10.2% | `ff_project_swiglu` 9.0% |
+| Diffusion step | OpenDDE v2 | 23.71 ms | `FlashAttentionScore` 44.5% | `MatMulV2` 11.0% | `ff_project_swiglu` 10.3% |
+| Diffusion step | Protenix v2 | 12.35 ms | `MatMulV2` 18.0% | `ff_gated_attention` 15.9% | `ff_project_swiglu` 14.3% |
+| Diffusion step | Mol-1 | 11.88 ms | `MatMulV2` 16.4% | `ff_gated_attention` 16.3% | `ff_project_swiglu` 12.9% |
 
-Device tasks can overlap and profiler overhead can change scheduling. The table sums durations from the CANN task export. The main runtime figure uses separate uninstrumented processes. The two windows use different inputs and cannot be added to estimate full runtime.
+OpenDDE v2 expands structural tokens during denoising and keeps vendor attention on its [rounding-sensitive path](../docs/precision.md). That path is still the largest single cost in this window. Protenix v2 and Mol-1 distribute the work across matrix products, attention and projections. Replacing only the attention call has limited leverage there.
 
-OpenDDE v2 expands structural tokens in the denoiser. Some lengths therefore use a long-sequence layout even below 1,024 input tokens. This model preserves vendor attention in the numerically sensitive token path. Protenix v2 and Mol-1 use the 48-channel shared-bias kernel when eligible. Their time is distributed across matrix products, attention, projections and normalization. See [precision choices](../docs/precision.md) and the [one-switch results](ablations.md).
+The [24 execution records](data/execution.csv) correspond to the uninstrumented optimized runs. Empty fields indicate absent counters. Each seed has two eager calls, one graph capture and 198 replays. Python dispatch counters exclude launches inside a replay. The [graph capture policy](../engine/fast.py) can keep the allocator cache on a single stream for at most 1,024 tokens, up to 300,000 coordinate elements and at least 12 GiB free. It retained the cache on 23 of 24 runs. The OpenDDE v2 run on 9LSZ used ordinary capture. Compare `capture-cache` with `replay` in the [individual switches](ablations.md).
 
-[Execution counters](data/execution.csv) are from the uninstrumented all-on runs. Empty optional fields mean that the counter was absent. The denoiser counters record two eager invocations and 198 replays per seed. A single capture prepares the graph before the first replay. Python dispatch counts for projected and adaptive layers do not count work inside replays.
+## Attention across the matrix and vector cores
 
-## Reproduce a profile
+The [matrix core](https://github.com/fc-jian/fast-fold-ascend-ops/blob/ed87d55b538d249bd1e1a42d8d62ac1da4d56dd5/src/attention.cpp) computes the score product. Its two vector subcores add the shared bias and normalize complete softmax rows. After consuming a score tile the vector stage can overwrite the slot with probabilities. The matrix core consumes those probabilities for the value product. Synchronization protects the slot until it can be reused.
+
+The measured target is `dav-2201`. Huawei’s [Fixpipe API](https://www.hiascend.com/doc_center/source/en/CANNCommunityEdition/900/API/ascendcopapi/atlasascendc_api_07_0251.html) limits the route through the vector unified buffer (UB) and back to L1 to `NPU_ARCH 351x`. On this A3 we can place matrix results in L1 for the next matrix operation. The vector softmax still needs a handoff.
+
+The score and probability tiles still cross a global-memory workspace. For split attention, sharing a slot cuts its allocation in half. At 748 tokens the padded length is 768. With 24 cores, four stages and 32 rows per tile, the FP16 workspace occupies `2 × 24 × (4 × 32 × 768 + 256)` bytes, or 4.51 MiB with one buffer and 9.02 MiB with two. Each useful score still requires two FP16 writes and two reads across the two stages.
+
+`ff_self_attention` combines the input projection and attention. Fixpipe stores the rounded Q, K and V panels in L1 for the same head. This eliminates three full intermediate arrays between launches. With batch and sequence length both 748 and width 256 this avoids roughly 1.72 GB of logical writes plus reads per call. The input projections are part of the new kernel, so its task share and Cube activity cover additional work. Timings below compare complete pipelines.
+
+For the same 748-token input with eight heads, the score and probability exchange alone represents about 26.78 GB of useful traffic per call. Each of `748 × 8 × 748 × 748` scores accounts for four two-byte transfers. This is about 15.6 times the Q, K and V traffic saved above. The count excludes padding and bias. Reuse in L2 means only part of the logical traffic may reach HBM.
+
+### Device counters
+
+[56 CANN profiles](data/counters.csv) use the measured operator library on synthetic inputs. The examples below have 748 tokens and eight 32-channel heads. The matrix and vector columns are average active fractions over 24 matrix cores and 48 vector subcores. The L2 columns pool hit counts across read and write ports before dividing by hits plus allocation misses. Multiple pipelines can be active at the same time.
+
+| Operation | Cube | Fixpipe | Vector | Matrix L2 hit | Vector L2 hit |
+|---|---:|---:|---:|---:|---:|
+| Attention with two buffers | 21.1% | 82.3% | 81.2% | 92.0% | 99.6% |
+| Attention with one buffer | 20.9% | 82.6% | 80.6% | 92.0% | 99.6% |
+| Projection and attention | 31.2% | 86.1% | 72.2% | 96.8% | 99.7% |
+
+The similar first two rows support a memory-capacity benefit. The counters alone give little evidence of a large speed benefit from sharing scratch. The higher Cube fraction in the last row includes the four projections. High Fixpipe and vector activity make tile handoff and row normalization useful targets for further work. These are single operator profiles, with warm-up and replay by the profiler. They cannot determine HBM traffic or establish which pipeline stalls another.
+
+## Higher-order fusions
+
+[42 paired measurements](data/pipeline.csv) compare a single fused launch with the corresponding sequence of existing operators. Every returned tensor matched its separate reference with zero tolerance, including type. All ratios are separate time divided by fused time. A ratio below one favors separate execution.
+
+| Fused work | Shapes | Median speedup | Range |
+|---|---:|---:|---:|
+| Projection of Q, K, V and gate with 32-channel attention | 8 | 1.058× | 0.975–1.089× |
+| Head gate, output projection, residual and normalization | 9 | 1.203× | 1.116–1.288× |
+| Same with a 16-channel projection | 9 | 1.198× | 1.088–1.304× |
+| 48-channel attention with sigmoid gate at 236–483 tokens | 8 | 1.099× | 1.045–1.232× |
+| 48-channel attention with sigmoid gate at 600–911 tokens | 8 | 0.968× | 0.881–1.032× |
+
+The [pair adapter](../engine/pair.py) selects the fused input projection when the padded length is 768, at 1,024 for widths up to 320 and at 512 for lengths of at least 448 with width 256 or 512. For example, the 748 × 256 pipeline fell from 9.42 to 8.66 ms. At 483 × 320 the fused path took 3.44 ms versus 3.36 ms for separate calls, so this width uses separate calls in that bucket. At 911 × 320 the measured ratio was 0.999×. Seven model–input pairs selected this projection fusion. The two output fusions ran on 21 pairs. The [denoiser](../engine/denoise.py) selects the fused token gate on eligible Protenix v2 and Mol-1 calls through 512 padded tokens. Longer calls retain the separate gate.
+
+## Other synthetic measurements
+
+The [projection tests](data/fusion.csv) use separate operations as the reference. The [attention tests](data/attention.csv) use vendor attention with the same values after conversion. Relative L2 error divides the norm of the difference by the reference norm. Each speedup uses median elapsed times from five synchronized groups after warm-up. The 48-channel attention tests use graphs with four invocations per replay. Input creation and correctness checks are outside the timer.
+
+| Kernel | Shapes | Median speedup | Range | Max relative L2 error |
+|---|---:|---:|---:|---:|
+| `ff_norm_project` | 12 | 1.467× | 1.079–1.984× | 0 |
+| `ff_project_residual` | 12 | 1.823× | 1.531–2.146× | 1.26e-5 |
+| `ff_gate_project_add` | 12 | 2.447× | 2.067–2.772× | 1.11e-5 |
+| `ff_bias_attention`, D = 32, BF16 | 24 | 1.636× | 0.978–1.865× | 0.00273 |
+| `ff_bias_attention`, D = 48, BF16 | 8 | 1.576× | 1.465–1.795× | 0.00277 |
+| `ff_bias_attention`, D = 48, FP16 | 8 | 1.584× | 1.458–1.826× | 0.00134 |
+
+The [56 residual comparisons](data/residual.csv) and [48 schedule comparisons](data/tiling.csv) matched their separate operator references at zero tolerance. The first group of residual results changes row tiling. The following two add work to the same launch. Each schedule test compares two choices within the same library. A full model may use only a subset of the measured shapes.
+
+| Work | Widths | Shapes | Median speedup | Range |
+|---|---|---:|---:|---:|
+| Row tiling for gated residual | 256, 320, 448 | 24 | 1.326× | 0.994–1.469× |
+| Residual and normalized state | 256, 320 | 16 | 1.298× | 1.039–1.656× |
+| Both plus 16 projected channels | 256, 320 | 16 | 1.233× | 1.092–1.666× |
+| Attention schedule | D = 32 | 8 | 1.039× | 0.993–1.305× |
+| Attention schedule | D = 48 | 8 | 1.066× | 1.008–1.258× |
+| Crop and normalization | 256 | 8 | 1.321× | 1.223–1.389× |
+| Crop and normalization | 320 | 8 | 1.464× | 1.217–1.613× |
+| Crop and normalization | 512 | 8 | 1.236× | 1.084–1.342× |
+| Head projection | 320 | 8 | 1.244× | 0.955–1.316× |
+
+## Useful matrix work and logical traffic
+
+The [calculator](rates.py) covers 174 measurements. These 911-token examples use BF16 inputs. Both split attention examples have 16 heads. The projected attention example has ten 32-channel heads. Projections outside attention have width 320. Rates use decimal units and include time for the entire call.
+
+| Operation | Batch | Useful matrix TFLOP/s | Input and output TB/s |
+|---|---:|---:|---:|
+| Shared-bias attention, D = 32 | 911 | 60.4 | 0.134 |
+| Shared-bias attention, D = 48 | 5 | 56.6 | 0.242 |
+| Fused input projection and attention | 911 | 83.8 | 0.082 |
+| Attention and sigmoid gate, D = 48 | 5 | 59.2 | 0.286 |
+| Normalization and 16-channel projection | 1 | 8.1 | 1.039 |
+| Head gates, output projection and residual | 1 | 75.3 | 0.941 |
+| Same plus normalization | 1 | 57.2 | 0.894 |
+| Same plus normalization and 16-channel projection | 1 | 58.2 | 0.874 |
+| Dual projection, residual and normalization | 1 | 121.2 | 0.947 |
+| Same plus 16-channel projection | 1 | 115.4 | 0.889 |
+
+One multiply-add counts twice. Useful work includes `4 B H D N²` FLOPs for the two attention products. Projecting Q, K, V and the gate adds `8 N² C²` in the square tests with `B = N` and `C = H D`. Each argument and result contributes its unpadded size once, including the bias shared across the batch. These counts exclude padding, intermediate traffic and reductions. The time includes all of them. The two throughput columns should therefore be read as effective rates.
+
+For split attention with D = 32 the measured rate represents about 16% of the [published dense peak per die](README.md#hardware-context). The exchange of scores and probabilities alone costs at least `8 B H N²` logical bytes. With 911 batches and 16 heads that is 96.8 GB in 25.61 ms, or 3.78 TB/s through reused scratch. Hits in L2 can serve those requests. Physical HBM bandwidth cannot be inferred from this ratio.
+
+The two attention products at D = 32 do at most 16 useful FLOPs per logical byte exchanged. At 376 TFLOP/s this schedule would need 23.5 TB/s of logical exchange plus the work for softmax and synchronization. The peak divided by the observed rate would overstate the speedup available from additional tuning.
+
+## Reproduce a model profile
 
 Follow the [one-run instructions](protocol.md#one-npu-run) with the matching source checkout. Append `--profile-diffusion` or `--profile-trunk` and use a fresh output path. The host launcher instruments the entry point and binds a profiling hook. The model adapters and native library remain in the SIF. The receipt marks the profile phase and records elapsed time only as `e2e_seconds_with_profiling`.
 
@@ -32,103 +118,27 @@ python3 -B benchmark/device_tasks.py "$CAPTURE" > device-tasks.csv
 
 The script expects exactly one exported `op_summary*.csv`. It reports raw task counts, average calls per unit, summed duration per unit, median task duration and fractions of total task time.
 
-## Graph replay on long inputs
+## Reproduce the operator measurements
 
-Denoiser replay saved time on all 16 Protenix v2 and Mol-1 inputs and seven of eight OpenDDE v2 inputs. For OpenDDE v2 on the 911-token case (11YB), the first off run beat all three all-on runs in the diffusion stage. We repeated this off run twice, preserving the image and the 10-pass, 200-step, 1 × 5 budget. These two extra observations do not enter the plots or the single-switch means.
-
-| OpenDDE v2 on 11YB | Diffusion times (s) | Median (s) | Complete process times (s) | Median (s) |
-|---|---|---:|---|---:|
-| Replay | 13.699, 13.662, 13.505 | 13.662 | 136.323, 137.096, 134.818 | 136.323 |
-| `--disable replay` | 10.582, 10.412, 10.704 | 10.582 | 134.147, 132.202, 134.749 | 134.147 |
-
-Ranking scores and DockQ matched for every candidate across all six runs. With three observations per setting, the fastest full process with replay took 0.068 seconds longer than the slowest full process without replay. To investigate the discrepancy we used separate instrumented runs on 11YB and 9LSZ. A host hook synchronized the device at the boundaries of early denoiser calls and after calls 60 and 200. It measured time in `torch.npu.graph.__enter__` and `torch.npu.empty_cache` during call three. The last column is the elapsed time for calls 61 through 200 divided by 140. The enclosing call time includes work between consecutive denoiser returns.
-
-| Case | Setting | Expandable segments | Call 3 (s) | Graph entry (s) | Cache release inside entry (s) | Later calls (ms) |
-|---|---|---|---:|---:|---:|---:|
-| 9LSZ | Default | No | 0.291 | 0.190 | 0.188 | 45.79 |
-| 9LSZ | `--disable memory` | Yes | 2.915 | 2.808 | 2.420 | 45.70 |
-| 11YB | Default | Yes | 3.421 | 3.310 | 2.847 | 48.48 |
-| 11YB | `--disable replay` | Yes | 0.050 | — | — | 49.83 |
-
-The three timings for call three are nested. In the 911-token run, replay saved about 1.35 ms on a later call. Over 198 replays that saving cannot offset 3.31 seconds entering capture. At 825 tokens (9LSZ), changing just the allocator policy raised cache release time from 0.188 to 2.420 seconds with almost unchanged later calls. The four diagnostic runs produced the same five CIF hashes and ranking scores as the corresponding main runs.
-
-The default keeps expandable segments for long OpenDDE v2 requests to limit reserved memory. If graph capture dominates, compare `--disable replay` at the same settings and check end-to-end time as well as the diffusion stage. There is only one 911-token example here. We kept the default policy across the whole benchmark.
-
-## Synthetic measurements
-
-The [projection table](data/fusion.csv) and [attention table](data/attention.csv) measure the image's operator library independently of any checkpoint. The projection baseline executes the corresponding stages separately. The attention baseline uses CANN fused attention. Each ratio is baseline time divided by fused time. The range spans tested shapes. Relative error is the L2 norm of the difference divided by the reference L2 norm.
-
-| Kernel and type | Shapes | Median speedup | Range | Max relative error |
-|---|---:|---:|---:|---:|
-| `ff_norm_project` | 12 | 1.459× | 1.038–1.976× | 0 |
-| `ff_project_residual` | 12 | 1.849× | 1.526–2.176× | 1.26e-05 |
-| `ff_gate_project_add` | 12 | 2.456× | 2.059–2.785× | 1.11e-05 |
-| `ff_bias_attention`, D = 32, BF16 queries | 24 | 1.625× | 0.973–1.865× | 0.00273 |
-| `ff_bias_attention`, D = 48, BF16 queries | 8 | 1.520× | 1.350–1.859× | 0.00277 |
-| `ff_bias_attention`, D = 48, FP16 queries | 8 | 1.509× | 1.361–1.810× | 0.00134 |
-
-All three 236-token cases with 32 channels ran 1.8% to 2.7% slower than the vendor kernel. The inference adapter uses a minimum length of 288 for this path. The 32-channel attention tests time independent launches. The 48-channel tests time graph replays with four invocations per replay. Each benchmark reports the median of five synchronized groups following warm-up. Timing excludes correctness checks and input preparation.
-
-## Residual projection and normalization
-
-The [56 comparisons](data/residual.csv) use eight lengths and compare identical inputs. The first group measures the choice of row tile. The other two already use that schedule on both sides. They measure what changes when the next operations run in the same launch. All returned tensors matched the separate paths exactly.
-
-| Outputs | Width | Median speedup | Range |
-|---|---:|---:|---:|
-| Residual | 256 | 1.266× | 1.000–1.282× |
-| Residual | 320 | 1.320× | 1.001–1.369× |
-| Residual | 448 | 1.431× | 1.143–1.444× |
-| Residual and normalized state | 256 | 1.304× | 1.041–1.586× |
-| Residual and normalized state | 320 | 1.287× | 1.267–1.401× |
-| Both plus 16 projected channels | 256 | 1.236× | 1.094–1.527× |
-| Both plus 16 projected channels | 320 | 1.225× | 1.192–1.380× |
-
-## Schedule comparisons
-
-The [schedule table](data/tiling.csv) compares two implementations of each operation inside the same library on the eight input lengths. All 48 pairs gave bitwise identical outputs. Here the reference is the original schedule of that operator. The attention rows above use CANN as the reference, so the two sets of ratios measure different effects.
-
-| Operator | Channels | Median speedup | Range |
-|---|---:|---:|---:|
-| `ff_bias_attention` | 32 | 1.036× | 0.998–1.344× |
-| `ff_bias_attention` | 48 | 1.055× | 0.999–1.315× |
-| `ff_crop_norm` | 256 | 1.284× | 1.225–1.374× |
-| `ff_crop_norm` | 320 | 1.398× | 1.226–1.546× |
-| `ff_crop_norm` | 512 | 1.175× | 1.098–1.287× |
-| `ff_project_heads` | 320 | 1.099× | 1.001–1.211× |
-
-For shared-bias attention the tuned schedule selects matrix accumulator buffers and query tiles by shape. The head projection groups output columns for large 320-channel inputs. Crop and normalization group adjacent work on the same vector core. Cases that use the original schedule can vary around 1×. The [single-switch runs](ablations.md) include all surrounding work and show how much of the kernel gain survives at model level.
-
-## How close are the operators to peak?
-
-The [rate calculator](rates.py) reads 132 timing records across the attention, fusion and residual tables. The following 911-token examples use 16 attention heads with BF16 queries, or 320-channel BF16 projections. Rates use decimal units. The timings include the entire operator. The numerator counts only useful dense matrix work or the size of its input and output tensors.
-
-| Operation | Batch | Useful matrix TFLOP/s | Logical TB/s |
-|---|---:|---:|---:|
-| Shared-bias attention, D = 32 | 911 | 58.7 | 0.130 |
-| Shared-bias attention, D = 48 | 5 | 54.6 | 0.234 |
-| Normalization and 16-channel projection | 1 | 8.1 | 1.044 |
-| Two projections with gating and residual | 1 | 134.3 | 0.839 |
-| Head gates, output projection and residual | 1 | 75.7 | 0.946 |
-| Dual projection, residual and normalization | 1 | 121.1 | 0.946 |
-| Dual projection, residual, normalization and narrow projection | 1 | 115.4 | 0.889 |
-
-Count one fused multiply-add as two operations. Attention contributes `4 B H D N²` useful FLOPs for its two matrix products. It reads Q, K, V and a single additive bias shared across the batch, then writes one output. Projection counts cover the dense products on `N²` rows. Each logical tensor is counted once using two bytes per element, including the normalized output in the first projection. Padding, intermediate traffic, cache reuse, activation functions, reductions and synchronization do not enter the numerators.
-
-The 32-channel example delivers about 16% of the [published dense peak per die](README.md#hardware-context) in useful matrix work. The softmax and synchronization are part of the denominator. The kernel also exchanges score and probability tiles between the matrix and vector cores through a ring buffer. The logical byte count excludes these repeated transfers. Neither column measures hardware utilization. For the narrow projection, logical traffic alone approaches 65% of nominal bandwidth. These operators have different limits. Attention needs less tile exchange and waiting, while the narrow projection benefits from avoiding extra materialized tensors.
-
-The [attention implementation](../third_party/fast-fold-ascend-ops/src/attention.cpp) writes and reads one FP16 score and one FP16 probability per query–key pair. Even without padding, that costs `8 B H N²` bytes of traffic through the scratch buffers. For the 911 × 16 × 911 × 911 example, the buffers carry at least **96.8 GB** during one **26.36 ms** call. That is **3.67 TB/s** of logical transfers. The ring reuses a small working set, so cache hits can serve many of these requests. The calculation gives neither the allocated size nor the physical HBM bandwidth.
-
-At D = 32, useful matrix work per byte exchanged is at most 16 FLOPs. Reaching the nominal 376 TFLOP/s through this schedule would require at least 23.5 TB/s of logical transfers for scores and probabilities alone, plus softmax and synchronization. The measured matrix rate therefore leaves room for a different tile exchange scheme. Dividing peak FLOP/s by the measured rate would overstate the available speedup.
-
-Run `python3 -B rates.py` from `benchmark/` to print every shape.
-
-## Run the kernel tests
-
-Build and test the [operator submodule](../third_party/fast-fold-ascend-ops) in its documented environment, then run these scripts from the inference project root with `FF_NATIVE_LIB` set.
+Compile and verify the [operator submodule](../third_party/fast-fold-ascend-ops) with its Python dependencies on the host. Set `FF_NATIVE_LIB` to the absolute path of the compiled library. Run from the project root with one assigned NPU. Microbenchmarks use synthetic tensors and need no checkpoints.
 
 ```bash
-python3 -B third_party/fast-fold-ascend-ops/benchmark/fusion.py --repeats 5
-python3 -B third_party/fast-fold-ascend-ops/benchmark/attention.py --repeats 5
-python3 -B third_party/fast-fold-ascend-ops/benchmark/tiling.py --repeats 5
-python3 -B third_party/fast-fold-ascend-ops/benchmark/residual.py --repeats 5
+for test in fusion attention tiling residual pipeline; do
+    python3 -B "third_party/fast-fold-ascend-ops/benchmark/$test.py" --repeats 5
+done
+```
+
+For hardware counters, load the tested CANN toolkit and choose a fresh trace directory. Use paths without spaces for the profiler application command. The [collector](counters.py) expects 24 matrix cores and 48 vector subcores. The CSVs follow the order of launches for each operation. [counters.csv](data/counters.csv) combines these three sets with one header.
+
+```bash
+set -e
+trace="$(mktemp -d)"
+script="$PWD/benchmark/counters.py"
+for op in ff_bias_attention ff_self_attention ff_gated_attention; do
+    count=$(python3 -B "$script" count "$op")
+    msprof op --output="$trace/$op" --aic-metrics=PipeUtilization,L2Cache \
+        --kernel-name="$op" --launch-count="$count" --warm-up=2 \
+        --application="$(command -v python3) -B $script run $op"
+    python3 -B "$script" read "$op" --trace "$trace/$op" > "$trace/$op.csv"
+done
 ```

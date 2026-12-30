@@ -4,8 +4,8 @@ update-norm,opendde_v2 protenix2 mol1,diffusion,Combine the scaled residual upda
 split-proj,opendde_v2 protenix2 mol1,diffusion,Store packed token projections as separate groups directly from matrix multiplication.
 template-proj,opendde_v2 protenix2 mol1,trunk,Reuse invariant template feature projections and share the pair term inside each pass.
 bias-norm,opendde_v2 protenix2 mol1,trunk,Optimize single-state attention bias normalization and its narrow projection.
-bias-attention,opendde_v2 protenix2 mol1,trunk,Compute shared-bias triangle attention in a mixed matrix and vector kernel.
-diffusion-attention,protenix2 mol1,diffusion,Use the mixed shared-bias kernel on eligible 48-channel denoising attention heads.
+bias-attention,opendde_v2 protenix2 mol1,trunk,Compute shared-bias triangle attention in a mixed matrix and vector kernel. Turning it off also disables self-attention and the matching bias producers.
+diffusion-attention,protenix2 mol1,diffusion,Use mixed shared-bias attention on eligible 48-channel denoising heads. Turning it off also disables token-heads and token-gate.
 diffusion-heads,opendde_v2,diffusion,Store projections in head-major order for long expanded token sequences.
 gate-project,opendde_v2 protenix2 mol1,trunk,"Fuse output gating, cropping, projection and the residual update in triangle attention."
 ordered-projection,opendde_v2,trunk,Match the reference reduction order when fusing wide projections on unaligned lengths.
@@ -34,7 +34,7 @@ pair-proj,opendde_v2 protenix2 mol1,trunk,"Combine triangle input projections, s
 crop-norm,opendde_v2 protenix2 mol1,trunk,Crop and normalize channel-major products in one launch.
 head-layout,opendde_v2 protenix2 mol1,trunk,Project triangle attention into head-major storage directly. Disabling also switches off dependent shared-bias attention and output fusions.
 transition-proj,opendde_v2 protenix2 mol1,trunk,Fuse paired projections with the SwiGLU transition activation.
-imports,opendde_v2 protenix2 mol1,startup,Use indexed dependency bytecode and defer frequent garbage collection during import.
+imports,opendde_v2 protenix2 mol1,startup,Use indexed dependency bytecode and defer frequent garbage collection during import. Turning it off also disables eager-init.
 scale-add,opendde_v2 protenix2 mol1,diffusion,Fuse the scaled residual update in conditioned token blocks.
 strided-gate,opendde_v2 protenix2 mol1,diffusion,Apply gates directly from strided projection storage.
 condition,opendde_v2 protenix2 mol1,diffusion,Group the adaptive parameters and gates for token conditioning.
@@ -48,3 +48,12 @@ residual-rows,protenix2 mol1,trunk,Use wider tiles for the dual residual project
 residual-norm,protenix2 mol1,trunk,Normalize the BF16 residual inside the first triangle output projection.
 residual-bias,protenix2 mol1,trunk,Produce the normalized state and the narrow bias inside the second triangle output projection.
 wide-gate,protenix2,diffusion,Keep the outer scale and residual in FP32 while fusing the attention update with adaptive normalization.
+column-loads,opendde_v2 mol1,trunk,Load wide weight tiles by output channel and transpose in the matrix engine.
+shared-scratch,opendde_v2 protenix2 mol1,trunk,Let the vector stage overwrite the consumed score tile with probabilities in split attention. This also applies to eligible diffusion calls.
+self-attention,opendde_v2 protenix2 mol1,trunk,Keep projected Q K V tiles in L1 for eligible triangle attention lengths.
+gate-norm,opendde_v2 protenix2 mol1,trunk,Normalize the transposed residual from the second triangle attention for the following transition.
+gate-narrow,opendde_v2 protenix2 mol1,trunk,Compute the next normalized pair and its narrow bias projection alongside the first attention residual.
+token-heads,protenix2 mol1,diffusion,Store projected diffusion tokens by head for mixed attention. Disabling this path also prevents its fused gate.
+token-gate,protenix2 mol1,diffusion,Apply the sigmoid gate in the vector stage of eligible denoising attention calls.
+eager-init,opendde_v2 protenix2 mol1,startup,Defer training and compiler hooks of the pinned torch_npu wheel during isolated eager inference.
+capture-cache,opendde_v2 protenix2 mol1,diffusion,Retain cached allocations across explicit denoiser graph capture when memory permits.

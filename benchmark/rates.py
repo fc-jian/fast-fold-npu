@@ -21,6 +21,30 @@ def work(row):
     c = int(row["width"])
     if min(n, c) <= 0:
         raise ValueError("Invalid projection shape")
+    if k == "ff_self_attention":
+        # One batch per query row. The head size is 32. The caller
+        # supplies X, four projection matrices and one shared bias.
+        # It receives the raw gate and the attention result.
+        if c not in (256, 320, 512) or (n > 768 and c > 320):
+            raise ValueError("Invalid projected attention benchmark shape")
+        return (
+            8 * n * n * c * c + 4 * n * n * n * c,
+            2 * (3 * n * n * c + 4 * c * c + n * n * (c // 32)),
+        )
+    if k == "ff_gated_attention":
+        # Five samples and sixteen 48-channel heads. Four inputs,
+        # one output and one batch-shared bias.
+        if c != 768:
+            raise ValueError("Invalid gated attention benchmark shape")
+        return 4 * 5 * n * n * c, 2 * (5 * 5 * n * c + 16 * n * n)
+    if k in ("ff_gate_project_norm", "ff_gate_project_norm+linear16"):
+        if c not in (256, 320, 512):
+            raise ValueError("Invalid gate and normalization benchmark shape")
+        narrow = 16 if k.endswith("+linear16") else 0
+        return (
+            2 * n * n * c * (c + narrow),
+            2 * (5 * n * n * c + c * c + 2 * c + narrow * (c + n * n)),
+        )
     if k == "ff_project_residual_norm":
         outputs = int(row["outputs"])
         if outputs not in (2, 3) or c not in (256, 320):
@@ -42,11 +66,20 @@ def work(row):
 
 
 def tile_exchange(row):
-    """Two FP16 buffers, each written once and read once per useful score."""
-    if row.get("kernel", "ff_bias_attention") != "ff_bias_attention":
-        return None
+    """Minimum logical traffic for score and probability tiles, including reuse.
+
+    The Cube and Vector stages each write and read one FP16 value per
+    useful score. Reusing scratch halves capacity while preserving this count.
+    """
+    kernel = row.get("kernel", "ff_bias_attention")
     n = int(row["length"])
-    return 8 * int(row["batch"]) * int(row["heads"]) * n * n
+    if kernel == "ff_self_attention":
+        return 8 * n * (int(row["width"]) // 32) * n * n
+    if kernel == "ff_gated_attention":
+        return 8 * 5 * 16 * n * n
+    if kernel == "ff_bias_attention":
+        return 8 * int(row["batch"]) * int(row["heads"]) * n * n
+    return None
 
 
 def results():
@@ -54,6 +87,7 @@ def results():
         ("attention", "ff_us"),
         ("fusion", "fused_us"),
         ("residual", "scheduled_us"),
+        ("pipeline", "fused_us"),
     ):
         for row in analyze.read(source):
             if source == "residual":
@@ -62,6 +96,11 @@ def results():
                     if row["outputs"] == "1"
                     else "ff_project_residual_norm"
                 )
+            batch, heads = row.get("batch", ""), row.get("heads", "")
+            if row.get("kernel") == "ff_self_attention":
+                batch, heads = row["length"], int(row["width"]) // 32
+            if row.get("kernel") == "ff_gated_attention":
+                batch, heads = 5, 16
             ops, size = work(row)
             exchange = tile_exchange(row)
             us = float(row[timer])
@@ -70,10 +109,10 @@ def results():
             yield dict(
                 kernel=row.get("kernel", "ff_bias_attention"),
                 length=row["length"],
-                batch=row.get("batch", ""),
-                heads=row.get("heads", ""),
+                batch=batch,
+                heads=heads,
                 width=row.get("dim", row.get("width")),
-                dtype=row.get("query_dtype", "torch.bfloat16"),
+                dtype=row.get("query_dtype", row.get("dtype", "torch.bfloat16")),
                 outputs=row.get("outputs", ""),
                 time_us=us,
                 matmul_tflops=ops / us / 1e6,

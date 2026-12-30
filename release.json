@@ -1,6 +1,6 @@
 {
   "project": "fast-fold-npu",
-  "version": "0.5.0",
+  "version": "0.6.0-dev3",
   "platform": "linux/arm64",
   "host_python": ">=3.11",
   "runtime": "Apptainer",
@@ -53,32 +53,21 @@
   "source_license": "MIT",
   "third_party": "THIRD_PARTY.md",
   "image": {
-    "file": "fast-fold-npu-0.5.0-aarch64-lean-zstd.sif",
-    "sha256": "0ec238660331e9dee244914b8151bc1159f85594b42ef87537ca766c768748f5",
-    "bytes": 473010176,
+    "file": "fast-fold-npu-0.6.0-dev3-aarch64-lean-zstd.sif",
+    "sha256": "d2c2087d9cdda3d9c1a90cf5594ae0f5d187d1b8e815fa57407d60b9bb65a37e",
+    "bytes": 459579392,
     "includes_checkpoints": false,
-    "published": true,
-    "npu_validated": true,
-    "registry": "ghcr.io",
-    "uri": "oras://ghcr.io/fc-jian/fast-fold-npu:v0.5.0",
-    "manifest_digest": "sha256:eedc8a5334f73ee7f9b60dc8c83dcdd74620d35bd3aad951248a18157d3168a0",
-    "code_revision": "9154afad84c9e8ab434ae70b2a6505cfe1b971cf",
-    "sources": {
-      "reference": "ghcr.io/fc-jian/fast-fold-npu:v0.5.0-sources",
-      "file": "fast-fold-npu-v0.5.0-runtime-sources.tar",
-      "sha256": "2caa9039bb04e4097876984be11dbe9a0a7c9cfa7c6eda2ad9f47ff023fa2685",
-      "bytes": 309329920,
-      "manifest_digest": "sha256:85092ca1db2468a7771cf9d8500a32cec8c300090c3d8a7b8a21e866e4b62abd"
-    }
+    "published": false,
+    "npu_validated": true
   },
   "native": {
-    "abi": 22,
+    "abi": 23,
     "library": "libffpair.so",
-    "sha256": "941ca3ba57fec7a3f64b0fa06e6e6d643f7a87eec343e54b1b6dfc3f70f7a62b",
-    "entries": 29,
+    "sha256": "f6672de8ca3927ee72eef2c2fc66b0566533c5af9897374e3f7f62d2dd25a55e",
+    "entries": 32,
     "kernel_prefix": "ff_",
     "submodule": "third_party/fast-fold-ascend-ops",
-    "revision": "c587990bcae9b9c46d461625ee3536fc318f9ddc"
+    "revision": "ed87d55b538d249bd1e1a42d8d62ac1da4d56dd5"
   },
   "benchmark": {
     "seed": 101,
@@ -101,19 +90,24 @@
       "9LSZ": 825,
       "11YB": 911
     },
-    "raw_npu_image_sha256": "e31b35fd08fb9eb201ee2dc70ddb15577590d0f353796d857e17feb3862eaa26",
+    "raw_npu_image_sha256": "d2c2087d9cdda3d9c1a90cf5594ae0f5d187d1b8e815fa57407d60b9bb65a37e",
     "measured_cuda_image_sha256": "59eb662173abe784d8a483e993406a2888902e1ab9e7bea992e9cbaddc3e9144",
     "cuda_engine": "original",
     "cuda_executable_sha256": "e68af37da2007cf6b9b6de9a765ae2d947d3e96b3cec50555b2d11a436b71bd9",
     "runs": "benchmark/data/runs.csv",
     "scores": "benchmark/data/scores.csv",
-    "measured_npu_image_sha256": "0ec238660331e9dee244914b8151bc1159f85594b42ef87537ca766c768748f5",
+    "measured_npu_image_sha256": "d2c2087d9cdda3d9c1a90cf5594ae0f5d187d1b8e815fa57407d60b9bb65a37e",
     "batch": 5,
     "control_gpu": "A100-SXM4-80GB",
     "repeats": "benchmark/data/repeats.csv",
     "switches": "benchmark/data/switches.csv",
+    "startup": "benchmark/data/startup.csv",
+    "paired": "benchmark/data/paired.csv",
     "ablations": "benchmark/data/ablations.csv",
     "execution": "benchmark/data/execution.csv",
-    "profiles": "benchmark/data/profile.csv"
+    "profiles": "benchmark/data/profile.csv",
+    "pipeline": "benchmark/data/pipeline.csv",
+    "previous": "benchmark/data/previous.csv",
+    "counters": "benchmark/data/counters.csv"
   }
 }
