@@ -1,6 +1,6 @@
 # Build the ARM64 SIF
 
-Run these commands from the repository root. The tested host uses **openEuler 24.03 LTS-SP1 on aarch64**, Python 3.11, CANN 9.0.1 and Apptainer 1.6.1. The image expects the host Ascend installation and driver under `/usr/local/Ascend`. The compiler target is `dav-2201`. Only `Ascend910_9382` was tested.
+To run the tested image directly, see [pulling from GHCR](registry.md). For a new build, run these commands from the repository root. The tested host uses **openEuler 24.03 LTS-SP1 on aarch64**, Python 3.11, CANN 9.0.1 and Apptainer 1.6.1. The image expects the host Ascend installation and driver under `/usr/local/Ascend`. The compiler target is `dav-2201`. Only `Ascend910_9382` was tested.
 
 ## Fetch the operator library
 
@@ -33,11 +33,13 @@ Use a package index or local wheelhouse with the listed Linux ARM64 builds, incl
 
 ```bash
 source /usr/local/Ascend/cann-9.0.1/set_env.sh
-bash build/pack.sh "$STAGE" "$WORK/package"
+(umask 022 && bash build/pack.sh "$STAGE" "$WORK/package")
 export FFN_IMAGE="$WORK/package/fast-fold-npu-0.5.0-aarch64-lean-zstd.sif"
 (cd "$WORK/package" && sha256sum --check image.sha256)
 python3 -B tools/ffn.py info
 ```
+
+Use an isolated build directory for public runtime files. The subshell applies a readable default mode during packaging. Permissions on previously prepared inputs can still be copied, so check the completed runtime tree.
 
 The build compiles the Ascend C kernels, indexes the CCD, adapts the three frameworks under a separate root filesystem and packs a relative `rootfs` directory. A fresh build can have a different SHA-256 because of compiler, filesystem and SIF metadata differences. Use the digest from your own build and record the software inventory alongside it. The `image` section in [release.json](../release.json) identifies the verified build. Its `benchmark` section records the exact timed SIF separately.
 
@@ -54,4 +56,4 @@ Confirm the native device test passed and check each candidate's chains, atom co
 
 The packer excludes development headers and selected third-party tests. It strips debug information from selected shared libraries only when all allocated ELF sections still match. The image includes the full chemical dictionary, a protein subset and a bytecode index for the framework. Zstandard compression uses 1 MiB blocks.
 
-GitHub Container Registry is planned for SIF distribution via ORAS. There is no published tag. Inspect the definition, labels, dependencies and embedded notices under the [third-party terms](../THIRD_PARTY.md) before distributing a build. Publish the exact digest of the distributed file separately and keep all weights external.
+The [published image and runtime sources](registry.md) are available on GitHub Container Registry. Before distributing another build, review the definition, labels, dependencies and embedded notices under the [third-party terms](../THIRD_PARTY.md). Provide the new file digest and corresponding sources. Keep model weights external.

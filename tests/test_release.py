@@ -17,6 +17,31 @@ import rates  # noqa: E402
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_published_image(self):
+        image = META["image"]
+        if image["published"]:
+            self.assertRegex(image["code_revision"], r"^[0-9a-f]{40}$")
+            uri = image["uri"]
+            self.assertEqual(
+                uri,
+                "oras://ghcr.io/fc-jian/fast-fold-npu:v" + META["version"],
+            )
+            self.assertEqual(
+                image["sources"]["reference"], uri.removeprefix("oras://") + "-sources"
+            )
+            guide = (ROOT / "docs/registry.md").read_text(encoding="utf-8")
+            for obj in (image, image["sources"]):
+                self.assertRegex(obj["manifest_digest"], r"^sha256:[0-9a-f]{64}$")
+                self.assertRegex(obj["sha256"], r"^[0-9a-f]{64}$")
+                self.assertGreater(obj["bytes"], 0)
+                for value in (
+                    obj["manifest_digest"].split(":")[1],
+                    obj["sha256"],
+                    obj["file"],
+                ):
+                    self.assertIn(value, guide)
+            self.assertIn(uri, guide)
+
     def test_submodule(self):
         self.assertTrue(
             (OPS / "include/ff_ops.h").is_file(),

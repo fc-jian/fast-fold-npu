@@ -41,16 +41,24 @@ python3 -B tools/ffn.py check --input examples/complex.json
 python3 -B -m unittest discover -s tests -q
 ```
 
-[Build the slim SIF](docs/build.md) from verified sources on ARM64. The [verified build](image.sha256) is **451.10 MiB** and includes the complete chemical dictionary. GitHub Container Registry is planned. No public tag is available. Follow the [checkpoint guide](docs/weights.md) to review model terms and install authorized weights.
-
-The checkpoint tool verifies the original framework file and installs it unchanged. The runtime packs the weights in memory. Set `FFN_IMAGE` to the file from your build and verify it against the checksum produced by that build. This example uses a fresh output directory.
+Pull the [public v0.5.0 SIF](docs/registry.md) from GitHub Container Registry. The **451.10 MiB** image includes the complete chemical dictionary. Run the following from the repository root on a fresh installation. Check that the [SHA-256](image.sha256) passes before use.
 
 ```bash
-export FFN_IMAGE="$WORK/package/fast-fold-npu-0.5.0-aarch64-lean-zstd.sif"
+export FFN_IMAGE="${XDG_CACHE_HOME:-$HOME/.cache}/fast-fold-npu/fast-fold-npu-0.5.0-aarch64-lean-zstd.sif"
+mkdir -p "$(dirname "$FFN_IMAGE")"
+apptainer pull "$FFN_IMAGE" oras://ghcr.io/fc-jian/fast-fold-npu:v0.5.0
+(cd "$(dirname "$FFN_IMAGE")" && sha256sum --check -) < image.sha256
+python3 -B tools/ffn.py info
+```
+
+See [mounting the SIF](docs/registry.md#mounting-the-sif) if your host requires user namespaces. To compile your own image, follow the [ARM64 build guide](docs/build.md) and verify it against the checksum from that build.
+
+Review the [model terms and checkpoint guide](docs/weights.md). The installer verifies each original checkpoint and keeps it unchanged. The runtime packs weights in memory. This example uses a fresh output directory.
+
+```bash
 export FFN_WEIGHTS="$HOME/.local/share/fast-fold-npu/models"
 export RUN="$(mktemp -d)"
 python3 -B tools/checkpoints.py opendde_v2 --download --dest "$FFN_WEIGHTS"
-python3 -B tools/ffn.py info
 python3 -B tools/ffn.py target --model opendde_v2
 python3 -B tools/ffn.py run --model opendde_v2 --input examples/complex.json \
   --seeds 101 --samples 5 --batch 5 --min-cycle 10 --max-cycle 10 --steps 200 --out "$RUN/complex"
