@@ -24,4 +24,6 @@ Use [the image tests](docs/inputs.md#image-checks) after changing the input adap
 
 ## Benchmarks
 
+The release smoke tests and [24 release reruns](benchmark/data/release.csv) use v0.6.0. The original fixed panel and ablations use 0.6.0-dev3. Keep their hashes separate.
+
 Run `python3 -B benchmark/analyze.py` to verify the 72 timings and 360 scores. Run `python3 -B benchmark/repeatability.py` to validate the 48 additional timing runs. Use `python3 -B benchmark/compare.py` to check matched inputs against v0.5.0. Run `python3 -B benchmark/ablation.py` for all 149 model and switch combinations. Add `--cases` for 1,192 individual comparisons. Each uses a single disabled switch against the same image with all switches on. Run `python3 -B benchmark/observe.py` without arguments for the separate startup and exit measurements. Run `python3 -B benchmark/paired.py` to check 192 additional same-device pairs for the nine new switches. Time saved is off minus on. DockQ change is on minus off. Follow the [fixed protocol](benchmark/README.md) for any new runs. Specify both cycle bounds, count the first pass and explicitly set 200 diffusion steps for all models. The default Mol-1 run uses 144 steps. Keep device traces and raw result files outside Git.

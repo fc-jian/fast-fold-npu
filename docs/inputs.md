@@ -16,7 +16,9 @@ The examples are small interface tests. Mixed chains trigger the complete compon
 
 ### Image checks
 
-The measured 0.6.0-dev3 image passed **seven requests per model at the full 1 × 5 budget**. Each used seed 101, 200 diffusion steps and 10, 10 or 20 total passes for OpenDDE v2, Protenix v2 and Mol-1. All 105 candidates retained the expected atom count. For a given model and sample index, the mixed complex produced identical CIF hashes and ranking scores with relative, absolute, gzip and inline alignments. These four requests retained 970 atoms and three alignment rows. The remaining requests covered the linked complex (331 atoms), the modified polymer (609 atoms) and a template with a nonempty atom mask.
+Both v0.6.0 and the measured 0.6.0-dev3 image passed **seven requests per model at the full 1 × 5 budget**. Each used seed 101, 200 diffusion steps and 10, 10 or 20 total passes for OpenDDE v2, Protenix v2 and Mol-1. All 105 candidates retained the expected atom count. For a given model and sample index, the mixed complex produced identical CIF hashes and ranking scores with relative, absolute, gzip and inline alignments. These four requests retained 970 atoms and three alignment rows. The remaining requests covered the linked complex (331 atoms), the modified polymer (609 atoms) and a template with a nonempty atom mask.
+
+All 105 candidate CIF files and ranking scores matched across the two images. On v0.6.0, the first OpenDDE v2 attempt with a compressed alignment timed out opening the device before inference. We retained the two completed checks and ran the remaining five requests in a fresh allocation.
 
 The optional short test runs one pass, four steps and one sample. Both test modes check file handling and output integrity. The [performance panel](../benchmark/README.md) uses separate inputs and external references.
 

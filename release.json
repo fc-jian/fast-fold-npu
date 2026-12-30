@@ -57,8 +57,19 @@
     "sha256": "3402c5e2e31dab7423ab46d9db13e3b29783d89ae7f2df456005b5bf9aa88b40",
     "bytes": 459579392,
     "includes_checkpoints": false,
-    "published": false,
-    "npu_validated": false
+    "published": true,
+    "npu_validated": true,
+    "manifest_digest": "sha256:06ba497cd496107ec21085d385b6ae65354dc6a57796584daa0cda707763f577",
+    "registry": "ghcr.io",
+    "uri": "oras://ghcr.io/fc-jian/fast-fold-npu:v0.6.0",
+    "code_revision": "e04324cddc116cc46e462c78284f0f468fb5bed9",
+    "sources": {
+      "reference": "ghcr.io/fc-jian/fast-fold-npu:v0.6.0-sources",
+      "file": "fast-fold-npu-v0.6.0-runtime-sources.tar",
+      "sha256": "37ebfe6669c5a06d55738fd15e84995ad2cfad18f26016c6506e0d665009a06c",
+      "bytes": 309329920,
+      "manifest_digest": "sha256:ef3292220bb9ed57df9450fddb35d620255aecba70fdb70f59892a5c2efaec4c"
+    }
   },
   "native": {
     "abi": 23,
@@ -111,6 +122,7 @@
     "previous": "benchmark/data/previous.csv",
     "counters": "benchmark/data/counters.csv",
     "measured_npu_version": "0.6.0-dev3",
-    "measured_npu_revision": "38d8e0d54be78b0c1d4b73ab7e1dda8917541d7c"
+    "measured_npu_revision": "38d8e0d54be78b0c1d4b73ab7e1dda8917541d7c",
+    "release_runs": "benchmark/data/release.csv"
   }
 }

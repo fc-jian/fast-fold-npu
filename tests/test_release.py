@@ -169,6 +169,32 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(data["includes_checkpoints"])
         self.assertEqual(len(analyze.read("scores")), 360)
 
+    def test_release_panel(self):
+        spec = META["benchmark"]
+        ref = analyze.panel()[0]
+        remaining = {(m, c) for m in spec["passes"] for c in spec["cases"]}
+        self.assertEqual(spec["release_runs"], "benchmark/data/release.csv")
+        for row in analyze.read("release"):
+            key = row["model"], row["pdb"]
+            self.assertIn(key, remaining)
+            remaining.remove(key)
+            baseline = ref[*key, analyze.FAST]
+            for field in (
+                "tokens",
+                "passes",
+                "steps",
+                "seed",
+                "samples",
+                "request_sha256",
+            ):
+                self.assertEqual(row[field], str(baseline[field]))
+            self.assertEqual(row["image_sha256"], META["image"]["sha256"])
+            self.assertEqual(int(row["matched_cifs_and_ranks"]), spec["samples"])
+            stages = [float(row[t]) for t in analyze.TIMERS]
+            self.assertGreater(min(stages), 0)
+            self.assertLess(sum(stages), float(row["e2e_s"]))
+        self.assertFalse(remaining)
+
     def test_readme_build(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         image = META["image"]

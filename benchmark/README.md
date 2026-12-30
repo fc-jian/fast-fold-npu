@@ -4,6 +4,14 @@ Every timing and score in the main figures uses one process, seed 101, five samp
 
 [Timings](data/runs.csv) · [Scores](data/scores.csv) · [Time PDF](figures/time.pdf) · [DockQ PDF](figures/accuracy.pdf) · [Device profiles](profiles.md) · [Single-switch results](ablations.md) · [Same-device pairs](paired.md)
 
+## Release verification
+
+The main figures and switch studies retain the original 0.6.0-dev3 timings and digests. For v0.6.0 we rebuilt the SIF and reran the optimized requests at the same settings. The [release records](data/release.csv) list 24 new processes. All 120 CIF files matched the measured build byte for byte at the same sample indices. All 120 ranking scores also matched. The file comparison used the external prediction directories. One OpenDDE v2 process timed out opening the device before inference on 9HO4. A fresh allocation completed that request.
+
+Mean launch-to-exit times in this release check were **64.92 s** for OpenDDE v2, **39.40 s** for Protenix v2 and **72.53 s** for Mol-1. The primary figures keep both 910c paths on the same measured image.
+
+The packaged native library had the same SHA-256 in both builds. Comparing regular files in the staged image trees found changes only to the version labels, the entry point's version string and its compiled Python bytecode. The [release metadata](../release.json) distinguishes the public image digest from the digest used for the comparative timings.
+
 ## Runtime
 
 | Mean end-to-end seconds ↓ | Passes / steps | colabfold-cuda on A100 | Raw on 910c | fast-fold-npu on 910c | Speedup over Raw | Throughput vs A100 |

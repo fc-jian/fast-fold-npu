@@ -8,6 +8,8 @@ The [fast-fold-ascend-ops](third_party/fast-fold-ascend-ops) submodule supplies 
 
 ## Performance at fixed inference settings
 
+The [v0.6.0 verification](benchmark/README.md#release-verification) reproduced all 120 optimized structures and ranking scores from the panel below.
+
 Both 910c methods ran in the [0.6.0-dev3 slim image](benchmark/README.md#inputs-and-methods). All three methods used **the same eight length-spaced antibody–antigen inputs**. Each point reports the elapsed time for one complete process, including startup, loading and all five outputs. Each run used **one seed (101), five samples and 200 diffusion steps**. OpenDDE v2 and Protenix v2 used 10 trunk passes. Mol-1 used 20. Counts include the first pass.
 
 | Mean seconds per input ↓ | Passes / steps | colabfold-cuda on A100 | Raw on 910c | fast-fold-npu on 910c | Speedup over Raw |
