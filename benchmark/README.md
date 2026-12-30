@@ -163,7 +163,9 @@ The same descriptive analysis with A100 as the reference gives the following pai
 
 ## What the switches change
 
-The [complete results and length plot](ablations.md) cover 58 switches, 149 applicable model and switch combinations and 1,192 fresh processes. Each process produced five candidates with the same 0.6.0-dev3 SIF. We kept the first complete run and compared it with the primary optimized run. When device initialization failed we reran only the missing cases. The [switch definitions](data/switches.csv) identify affected models and stages.
+The [complete results and length plot](ablations.md) cover 58 switches, 149 applicable model and switch combinations and 1,192 successful processes. Each process produced five candidates with the same 0.6.0-dev3 SIF. We kept the first complete run and compared it with the primary optimized run. The [switch definitions](data/switches.csv) identify affected models and stages.
+
+**Startup failures.** We recorded 1,210 attempts for these 1,192 single-switch runs. In 18 attempts (1.49%), `torch_npu` failed to open the device before inference with CANN timeout `E39007` (507033). We reran the missing cases in fresh allocations. End-to-end times include startup and shutdown of the successful process. They exclude the time lost to failed attempts and resubmission. The failure fraction is specific to this campaign under concurrent load.
 
 Each number is the mean **seconds saved in the named stage** by enabling one option while keeping the rest enabled. A dash marks an inapplicable option. Startup is time to readiness. Small differences can fall inside the [observed variation](#cold-start-repeatability).
 
